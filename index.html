@@ -4,14 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#05030d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Life Garden (prototype)</title>
 <style>
   html, body { margin: 0; height: 100%; background: #05030d; overflow: hidden; overscroll-behavior: none; }
   body { font: 14px/1.2 system-ui, -apple-system, sans-serif; color: #e8e4ff; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  #top { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; pointer-events: none; opacity: .7; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000; }
+  #top { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000; }
+  #units { font-size: 26px; font-weight: 650; letter-spacing: .2px; }
+  #units small { font-size: 13px; font-weight: 400; opacity: .7; margin-left: 4px; }
+  #rate { opacity: .8; margin-top: 2px; }
+  #meta { opacity: .55; text-align: right; font-size: 12px; line-height: 1.4; }
+  #toast { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); background: rgba(20,14,44,.92); border: 1px solid rgba(255,255,255,.25); border-radius: 12px; padding: 10px 14px; pointer-events: none; opacity: 0; transition: opacity .6s; text-align: center; max-width: 80%; }
+  #shop { position: fixed; left: 0; right: 0; bottom: calc(68px + env(safe-area-inset-bottom)); max-height: 66%; overflow-y: auto; background: rgba(12,8,28,.96); border-top: 1px solid rgba(255,255,255,.2); border-radius: 18px 18px 0 0; padding: 14px; display: none; }
+  #shop.open { display: block; }
+  #shop h3 { margin: 12px 0 6px; font-size: 12px; font-weight: 600; opacity: .6; text-transform: uppercase; letter-spacing: .8px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+  .row .txt { flex: 1; min-width: 0; }
+  .row .txt b { display: block; font-weight: 600; }
+  .row .txt span { opacity: .65; font-size: 12.5px; }
+  .row button { min-width: 92px; justify-content: center; height: 42px; }
+  button:disabled { opacity: .35; }
+  .note { opacity: .55; font-size: 12px; margin-top: 10px; line-height: 1.4; }
+  .sp.locked .dot { opacity: .3; box-shadow: none; }
   #hint { position: fixed; left: 0; right: 0; top: 22%; text-align: center; pointer-events: none; font-size: 16px; opacity: .85; transition: opacity 1.2s; text-shadow: 0 1px 8px #000; }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 8px; justify-content: center; align-items: center; background: linear-gradient(transparent, rgba(5,3,13,.85) 45%); }
+  #bar { z-index: 2; position: fixed; left: 0; right: 0; bottom: 0; height: 48px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 8px; justify-content: center; align-items: center; background: linear-gradient(transparent, rgba(5,3,13,.85) 45%); }
   button { font: inherit; color: inherit; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); border-radius: 14px; height: 48px; min-width: 48px; padding: 0 12px; display: flex; align-items: center; gap: 8px; }
   button.on { background: rgba(255,255,255,.2); border-color: rgba(255,255,255,.7); }
   .dot { width: 18px; height: 18px; border-radius: 5px; box-shadow: 0 0 10px currentColor; background: currentColor; }
@@ -22,30 +40,37 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="top"><span id="gen">gen 0</span><span id="zoom"></span></div>
-<div id="hint">Tap to seed life · drag to move · pinch to zoom</div>
+<div id="top"><div><div id="units">0<small>units</small></div><div id="rate">+0.0 /s</div></div><div id="meta"><span id="gen">gen 0</span><br><span id="zoom"></span></div></div>
+<div id="toast"></div>
+<div id="shop"></div>
+<div id="hint">Tap to plant your first Moss</div>
 <div id="bar">
   <button class="sp" data-sp="1"><span class="dot"></span><span class="name">Moss</span></button>
   <button class="sp" data-sp="2"><span class="dot"></span><span class="name">Coral</span></button>
   <button class="sp" data-sp="3"><span class="dot"></span><span class="name">Spark</span></button>
-  <button id="rain" title="Seeds fall on their own">Rain</button>
+  <button id="shopBtn">Shop</button>
   <button id="pause" title="Pause">❚❚</button>
-  <button id="reset" title="Empty the dish">↺</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
 const N = [512, 1024, 2048].includes(+params.get('n')) ? +params.get('n') : 1024;   // world is N x N cells
-const RADIUS = N / 2 - 4;                                                           // circular dish
+const MAX_RADIUS = N / 2 - 4;
+const START_RADIUS = 40, CROWDED = 0.06;                                            // dish grows while more than 6% of it is alive
+let RADIUS = START_RADIUS;
 
 // Species: rules are Life-family "birth / survive / states" (states > 2 = cells fade out through dying stages).
 const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
 const SPECIES = [
   null,
-  { name: 'Moss',  birth: mask('3'),  survive: mask('23'),    states: 2, hue: 0.62 },  // Conway: settles into gardens
-  { name: 'Coral', birth: mask('3'),  survive: mask('45678'), states: 2, hue: 0.14 },  // slow, solid growth
-  { name: 'Spark', birth: mask('2'),  survive: mask('345'),   states: 4, hue: 0.88 },  // restless, leaves streaks
+  // eater: a cell dies when 2+ neighbours belong to its eater.   unlock: cost in units.
+  { name: 'Moss',  birth: mask('3'),  survive: mask('23'),    states: 2, hue: 0.62, eater: 0, unlock: 0, density: 0.42,
+    earns: 'a little for every living cell' },                                          // Conway: settles into gardens
+  { name: 'Coral', birth: mask('3'),  survive: mask('45678'), states: 2, hue: 0.14, eater: 3, unlock: 100, density: 0.8,
+    earns: 'more the older each cell gets' },                                           // slow, solid growth
+  { name: 'Spark', birth: mask('2'),  survive: mask('345'),   states: 4, hue: 0.88, eater: 0, unlock: 1500, density: 0.45,
+    earns: 'a burst for every new cell born; burns through Coral' },                    // restless, leaves streaks
 ];
 
 const canvas = document.getElementById('c');
@@ -60,9 +85,9 @@ const SIM = `#version 300 es
 precision highp float; precision highp int;
 uniform sampler2D uState;
 uniform int uSize, uFrame, uDoStep;
-uniform int uBirth[4], uSurvive[4], uStates[4];
+uniform int uBirth[4], uSurvive[4], uStates[4], uEater[4];
 uniform vec4 uBrush;      // x, y, radius, species (0 = none)
-uniform float uDecay, uRadius;
+uniform float uDecay, uRadius, uDensity;
 out vec4 o;
 float rnd(ivec2 p, int f){
   uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(f) * 2246822519u;
@@ -82,7 +107,8 @@ void main(){
       if (r > 0 && r < 4) c[r]++;                    // fully alive neighbours only, counted per species
     }
     if (sp > 0 && stage == 0) {
-      if (((uSurvive[sp] >> c[sp]) & 1) == 1) age = min(age + 1, 255);
+      bool eaten = uEater[sp] > 0 && c[uEater[sp]] >= 2;
+      if (!eaten && ((uSurvive[sp] >> c[sp]) & 1) == 1) age = min(age + 1, 255);
       else { age = 0; if (uStates[sp] > 2) stage = 1; else sp = 0; }
     } else if (sp > 0) {
       stage++;
@@ -99,7 +125,7 @@ void main(){
   }
   if (uBrush.w > .5) {
     vec2 d = vec2(p) + .5 - uBrush.xy;
-    if (sp == 0 && dot(d, d) < uBrush.z * uBrush.z && rnd(p, uFrame * 7 + 13) < .42) {
+    if (sp == 0 && dot(d, d) < uBrush.z * uBrush.z && rnd(p, uFrame * 7 + 13) < uDensity) {
       sp = int(uBrush.w); stage = 0; age = 0; trail = 255; tsp = sp;
     }
   }
@@ -134,6 +160,25 @@ void main(){
     col = pal(uHue[s.a] + .2 + wave) * tr * tr * .38;
   }
   o = vec4(col, 1.);
+}`;
+
+// Census: each output texel sums one block of the world. R = moss cells, G = coral age sum, B = spark births,
+// A = coral cells | spark cells << 16.
+const STATS = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uState;
+uniform int uBlock;
+out uvec4 o;
+void main(){
+  ivec2 b = ivec2(gl_FragCoord.xy) * uBlock;
+  uint moss = 0u, cAge = 0u, sBirth = 0u, cN = 0u, sN = 0u;
+  for (int y = 0; y < uBlock; y++) for (int x = 0; x < uBlock; x++) {
+    ivec4 s = ivec4(texelFetch(uState, b + ivec2(x, y), 0) * 255. + .5);
+    if (s.r == 1) moss++;
+    else if (s.r == 2) { cN++; cAge += uint(s.g); }
+    else if (s.r == 3) { sN++; if (s.g == 0) sBirth++; }
+  }
+  o = uvec4(moss, cAge, sBirth, cN | (sN << 16));
 }`;
 
 const VIEW = `#version 300 es
@@ -201,14 +246,35 @@ function target(mips) {
   return { tex, fb };
 }
 
-const sim = program(SIM), color = program(COLOR), view = program(VIEW);
+const sim = program(SIM), color = program(COLOR), view = program(VIEW), stats = program(STATS);
+const SB = 32, statsTex = gl.createTexture(), statsFb = gl.createFramebuffer(), statsBuf = new Uint32Array(SB * SB * 4);
+gl.bindTexture(gl.TEXTURE_2D, statsTex);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, SB, SB);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.bindFramebuffer(gl.FRAMEBUFFER, statsFb);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, statsTex, 0);
+function census() {
+  gl.useProgram(stats.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, statsFb);
+  gl.viewport(0, 0, SB, SB);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
+  gl.uniform1i(stats.u.uBlock, N / SB);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.readPixels(0, 0, SB, SB, gl.RGBA_INTEGER, gl.UNSIGNED_INT, statsBuf);
+  const c = { moss: 0, coralAge: 0, sparkBirths: 0, coral: 0, spark: 0 };
+  for (let i = 0; i < statsBuf.length; i += 4) {
+    c.moss += statsBuf[i]; c.coralAge += statsBuf[i + 1]; c.sparkBirths += statsBuf[i + 2];
+    c.coral += statsBuf[i + 3] & 0xffff; c.spark += statsBuf[i + 3] >>> 16;
+  }
+  return c;
+}
 const state = [target(false), target(false)], colors = [target(true), target(true)];
 let cur = 0, ccur = 0, gen = 0, paintCount = 0;
 gl.bindVertexArray(gl.createVertexArray());
 
 const sv = k => new Int32Array(SPECIES.map(s => s ? s[k] : 0));
 gl.useProgram(sim.p);
-gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uRadius, RADIUS); gl.uniform1f(sim.u.uDecay, 0.93);
+gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uDecay, 0.93); gl.uniform1iv(sim.u.uEater, sv('eater'));
 gl.uniform1iv(sim.u.uBirth, sv('birth')); gl.uniform1iv(sim.u.uSurvive, sv('survive')); gl.uniform1iv(sim.u.uStates, sv('states'));
 gl.useProgram(color.p);
 gl.uniform1iv(color.u.uStates, sv('states'));
@@ -219,8 +285,9 @@ function simPass(doStep, brush) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, state[1 - cur].fb);
   gl.viewport(0, 0, N, N);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
-  gl.uniform1i(sim.u.uDoStep, doStep ? 1 : 0);
+  gl.uniform1i(sim.u.uDoStep, doStep ? 1 : 0); gl.uniform1f(sim.u.uRadius, RADIUS);
   gl.uniform1i(sim.u.uFrame, gen * 31 + paintCount++);
+  gl.uniform1f(sim.u.uDensity, brush ? SPECIES[brush.sp].density : 0);
   gl.uniform4f(sim.u.uBrush, ...(brush ? [brush.x, brush.y, brush.r, brush.sp] : [0, 0, 0, 0]));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   cur = 1 - cur;
@@ -255,7 +322,6 @@ function resize() {
   clampCam();
 }
 addEventListener('resize', resize); resize();
-cam.scale = 7 * dpr;
 const toWorld = (cx, cy) => ({ x: cam.x + (cx * dpr - W / 2) / cam.scale, y: cam.y + (cy * dpr - H / 2) / cam.scale });
 function zoomAt(cx, cy, factor) {
   const before = toWorld(cx, cy);
@@ -265,9 +331,9 @@ function zoomAt(cx, cy, factor) {
 }
 
 // ---- input ------------------------------------------------------------------------------------
-let selected = 1, paused = false, rain = true;
+let selected = 1, paused = false, rain = false;
 const taps = [];
-const seed = (x, y, sp, r = 7) => taps.push({ x, y: N - y, r, sp });   // texture rows run bottom-up
+const seed = (x, y, sp, r = brushRadius()) => taps.push({ x, y, r, sp });
 const pointers = new Map();
 let moved = 0, downAt = 0, pinchDist = 0;
 canvas.addEventListener('pointerdown', e => {
@@ -298,6 +364,7 @@ const up = e => {
     const w = toWorld(e.clientX, e.clientY);
     seed(w.x, w.y, selected);
     document.getElementById('hint').style.opacity = 0;
+    shopEl.classList.remove('open');
   }
 };
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
@@ -305,38 +372,155 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.
 
 const cssColor = h => 'rgb(' + [0, .33, .67].map(d => Math.round(255 * (.5 + .5 * Math.cos(6.28318 * (h + d))))).join(',') + ')';
 const spButtons = [...document.querySelectorAll('.sp')];
-spButtons.forEach(b => {
+const shopEl = document.getElementById('shop'), pauseBtn = document.getElementById('pause');
+function refreshSpecies() {
+  spButtons.forEach(b => {
+    const sp = +b.dataset.sp, open = eco.unlocked[sp];
+    b.querySelector('.dot').style.color = cssColor(SPECIES[sp].hue);
+    b.querySelector('.name').textContent = open ? SPECIES[sp].name : '🔒 ' + fmt(SPECIES[sp].unlock);
+    b.classList.toggle('locked', !open); b.classList.toggle('on', sp === selected);
+  });
+}
+spButtons.forEach(b => b.onclick = () => {
   const sp = +b.dataset.sp;
-  b.querySelector('.dot').style.color = cssColor(SPECIES[sp].hue);
-  b.onclick = () => { selected = sp; spButtons.forEach(x => x.classList.toggle('on', x === b)); };
+  if (!eco.unlocked[sp]) {
+    if (eco.units < SPECIES[sp].unlock) { toast(SPECIES[sp].name + ' unlocks at ' + fmt(SPECIES[sp].unlock) + ' units. It earns ' + SPECIES[sp].earns + '.'); return; }
+    eco.units -= SPECIES[sp].unlock; eco.unlocked[sp] = true; toast(SPECIES[sp].name + ' unlocked. It earns ' + SPECIES[sp].earns + '.'); save();
+  }
+  selected = sp; refreshSpecies();
 });
-spButtons[0].classList.add('on');
-const rainBtn = document.getElementById('rain'), pauseBtn = document.getElementById('pause');
-rainBtn.classList.toggle('on', rain);
-rainBtn.onclick = () => { rain = !rain; rainBtn.classList.toggle('on', rain); };
 pauseBtn.onclick = () => { paused = !paused; pauseBtn.textContent = paused ? '▶' : '❚❚'; };
-document.getElementById('reset').onclick = () => {
+document.getElementById('shopBtn').onclick = () => { shopEl.classList.toggle('open'); renderShop(); };
+
+// ---- economy ----------------------------------------------------------------------------------
+// Units per second, before multipliers: Moss per living cell, Coral per fully aged cell, Spark per birth per generation.
+const EARN = { moss: 0.02, coral: 0.004, spark: 0.15 };
+const eco = { units: 0, unlocked: [false, true, false, false], lv: { yield: 0, seed: 0, rain: 0 }, rate: 0, parts: [0, 0, 0], harmony: 1, crowd: 0 };
+const UPGRADES = [
+  { id: 'yield', name: 'Richer energy', max: 60,               cost: l => 80 * Math.pow(2.1, l),  desc: l => 'All particles earn ×' + yieldMult(l).toFixed(2) + ' → ×' + yieldMult(l + 1).toFixed(2) },
+  { id: 'seed',  name: 'Bigger seeds',  max: 7,                cost: l => 60 * Math.pow(3, l),    desc: l => 'Each tap plants a wider patch' },
+  { id: 'rain',  name: 'Heavier rain',  max: 10,               cost: l => 50 * Math.pow(2.5, l),  desc: l => 'A free seed falls every ' + (rainMs(l) / 1000).toFixed(1) + ' s' },
+];
+const yieldMult = l => Math.pow(1.2, l);
+const rainMs = l => 5000 * Math.pow(0.8, l);
+const brushRadius = () => 5 + eco.lv.seed;
+function fmt(n) {
+  if (n < 1000) return Math.floor(n).toString();
+  const u = ['K', 'M', 'B', 'T', 'Qa', 'Qi']; let i = -1;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0) + u[i];
+}
+function updateIncome() {
+  const c = census();
+  const parts = [c.moss * EARN.moss, c.coralAge / 255 * EARN.coral, c.sparkBirths * EARN.spark];
+  const sum = parts[0] + parts[1] + parts[2], sq = parts[0] ** 2 + parts[1] ** 2 + parts[2] ** 2;
+  // Harmony: x1 when one particle type earns everything, up to x2 when all three earn equally.
+  eco.harmony = sum > 0 ? 1 + 0.5 * (sum * sum / sq - 1) : 1;
+  eco.parts = parts.map(p => p * yieldMult(eco.lv.yield) * eco.harmony);
+  // Spark income is bursty, so smooth the rate a little.
+  eco.rate += (eco.parts[0] + eco.parts[1] + eco.parts[2] - eco.rate) * 0.35;
+  eco.census = c;
+  eco.crowd = (c.moss + c.coral + c.spark) / (Math.PI * RADIUS * RADIUS);
+  if (eco.crowd > CROWDED && RADIUS < MAX_RADIUS) {           // crowded: the dish slowly widens
+    const fitted = cam.scale <= minScale() * 1.02;
+    RADIUS = Math.min(MAX_RADIUS, RADIUS + Math.max(0.5, RADIUS * 0.012));
+    if (fitted) cam.scale = 0;                                // keep the whole dish in view if it was
+    clampCam();
+  }
+}
+function buy(u) {
+  const l = eco.lv[u.id], cost = u.cost(l);
+  if (l >= u.max || eco.units < cost) return;
+  eco.units -= cost; eco.lv[u.id]++;
+  save(); renderShop();
+}
+let armed = null;
+function renderShop() {
+  if (!shopEl.classList.contains('open')) return;
+  const rows = UPGRADES.map((u, i) => {
+    const l = eco.lv[u.id], maxed = l >= u.max;
+    return `<div class="row"><div class="txt"><b>${u.name} <span>lv ${l}</span></b><span>${maxed ? 'Fully upgraded' : u.desc(l)}</span></div>` +
+      `<button data-up="${i}" ${maxed || eco.units < u.cost(l) ? 'disabled' : ''}>${maxed ? 'Max' : fmt(u.cost(l))}</button></div>`;
+  }).join('');
+  const earn = [1, 2, 3].map(sp => `<div class="row"><span class="dot" style="color:${cssColor(SPECIES[sp].hue)}"></span><div class="txt"><b>${SPECIES[sp].name}</b>` +
+    `<span>Earns ${SPECIES[sp].earns}</span></div><span>${eco.unlocked[sp] ? '+' + eco.parts[sp - 1].toFixed(1) + ' /s' : '🔒 ' + fmt(SPECIES[sp].unlock)}</span></div>`).join('');
+  shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Energy · harmony ×${eco.harmony.toFixed(2)}</h3>${earn}` +
+    `<div class="note">Harmony rewards balance: the more evenly your particle types earn, the higher the bonus (up to ×2).</div>` +
+    `<h3>Dish</h3><div class="note">The dish widens by itself while more than ${CROWDED * 100}% of it is alive. Now: ${(eco.crowd * 100).toFixed(1)}%.</div><div class="row"><div class="txt"><b>Rain</b><span>Free seeds fall on their own</span></div><button data-act="rain" class="${rain ? 'on' : ''}">${rain ? 'On' : 'Off'}</button></div>` +
+    `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Units and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
+    `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including units and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
+    `<div class="note">Progress saves on this device. On iPhone, use Share → Add to Home Screen and play from there, or Safari may erase the save after a week away.</div>`;
+}
+shopEl.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.up) return buy(UPGRADES[+b.dataset.up]);
+  const act = b.dataset.act;
+  if (act === 'rain') { rain = !rain; save(); }
+  else if (armed !== act) armed = act;
+  else if (act === 'clear') { armed = null; clearDish(); save(); }
+  else if (act === 'wipe') { wiping = true; idbDel('save').then(() => location.reload()); return; }
+  if (act === 'rain') armed = null;
+  renderShop();
+});
+function clearDish() {
   for (const t of state) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
-  gen = 0; colorize(true); colorize(true);
-};
+  colorize(true); colorize(true);
+}
+const toastEl = document.getElementById('toast'); let toastT = 0;
+function toast(msg, ms = 3500) { toastEl.textContent = msg; toastEl.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => toastEl.style.opacity = 0, ms); }
+
+// ---- saving -----------------------------------------------------------------------------------
+let wiping = false;
+const idb = () => new Promise((res, rej) => { const r = indexedDB.open('lifegarden', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const idbTx = (mode, fn) => idb().then(db => new Promise((res, rej) => { const t = db.transaction('kv', mode), q = fn(t.objectStore('kv')); t.oncomplete = () => { db.close(); res(q.result); }; t.onerror = () => rej(t.error); }));
+const idbGet = k => idbTx('readonly', s => s.get(k)), idbSet = (k, v) => idbTx('readwrite', s => s.put(v, k)), idbDel = k => idbTx('readwrite', s => s.delete(k));
+function save() {
+  if (wiping || !started) return;
+  const size = Math.min(N, 2 * Math.ceil(RADIUS + 2)), x0 = (N - size) / 2, cells = new Uint8Array(size * size * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, state[cur].fb);
+  gl.readPixels(x0, x0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, cells);
+  idbSet('save', { v: 1, n: N, t: Date.now(), gen, units: eco.units, unlocked: eco.unlocked, lv: eco.lv, rate: eco.rate, radius: RADIUS, rain, selected, x0, size, cells }).catch(() => {});
+}
+const OFFLINE_CAP_S = 8 * 3600;
+async function load() {
+  let d = null;
+  try { d = await idbGet('save'); } catch (e) {}
+  if (!d || d.v !== 1) return false;
+  eco.units = d.units; eco.unlocked = d.unlocked; Object.assign(eco.lv, d.lv); eco.rate = d.rate || 0;
+  rain = d.rain; selected = d.selected || 1; gen = d.gen || 0;
+  delete eco.lv.dish; RADIUS = Math.min(MAX_RADIUS, d.radius || START_RADIUS);
+  if (d.n === N && d.cells) {
+    gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, d.x0, d.x0, d.size, d.size, gl.RGBA, gl.UNSIGNED_BYTE, d.cells);
+  }
+  const away = Math.min(OFFLINE_CAP_S, (Date.now() - d.t) / 1000), gain = eco.rate * away;
+  if (away > 60 && gain >= 1) { eco.units += gain; toast('While you were away: +' + fmt(gain) + ' units', 6000); }
+  return true;
+}
+addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+addEventListener('pagehide', save);
+setInterval(save, 30000);
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 // ---- loop -------------------------------------------------------------------------------------
 const STEP_MS = 1000 / (+params.get('sps') || 10);
 let last = performance.now(), acc = 0, rainAcc = 0;
-const genEl = document.getElementById('gen'), zoomEl = document.getElementById('zoom');
+const genEl = document.getElementById('gen'), zoomEl = document.getElementById('zoom'), unitsEl = document.getElementById('units').firstChild, rateEl = document.getElementById('rate');
+let started = false, uiAcc = 0;
 function frame(now) {
   const dt = Math.min(now - last, 250); last = now;
   let painted = false;
   while (taps.length) { simPass(false, taps.shift()); painted = true; }
   if (!paused) {
     acc += dt; rainAcc += dt;
-    if (rain && rainAcc > 2500) {
+    eco.units += eco.rate * dt / 1000;
+    if (rain && rainAcc > rainMs(eco.lv.rain)) {
       rainAcc = 0;
-      const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * RADIUS * 0.95;
-      seed(N / 2 + Math.cos(a) * r, N / 2 + Math.sin(a) * r, 1 + Math.floor(Math.random() * 3), 4 + Math.random() * 5);
+      const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * RADIUS * 0.95, open = [1, 2, 3].filter(k => eco.unlocked[k]);
+      seed(N / 2 + Math.cos(a) * r, N / 2 + Math.sin(a) * r, open[Math.floor(Math.random() * open.length)], 4 + Math.random() * 4);
     }
     let steps = 0;
-    while (acc >= STEP_MS && steps < 3) { simPass(true, null); colorize(true); acc -= STEP_MS; steps++; painted = false; }
+    while (acc >= STEP_MS && steps < 3) { simPass(true, null); colorize(true); acc -= STEP_MS; steps++; painted = false; if (gen % 10 === 0) updateIncome(); }
     if (acc > STEP_MS) acc = STEP_MS;
   }
   if (painted) colorize(false);
@@ -349,21 +533,33 @@ function frame(now) {
   gl.uniform1i(view.u.uCur, 0); gl.uniform1i(view.u.uPrev, 1);
   gl.uniform1f(view.u.uMix, paused ? 1 : Math.min(1, acc / STEP_MS));
   gl.uniform1f(view.u.uScale, cam.scale); gl.uniform1f(view.u.uSize, N); gl.uniform1f(view.u.uRadius, RADIUS);
-  gl.uniform2f(view.u.uCenter, cam.x, N - cam.y); gl.uniform2f(view.u.uRes, W, H);
+  gl.uniform2f(view.u.uCenter, cam.x, cam.y); gl.uniform2f(view.u.uRes, W, H);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-  genEl.textContent = 'gen ' + gen.toLocaleString();
-  zoomEl.textContent = (cam.scale / dpr).toFixed(1) + '×';
+  uiAcc += dt;
+  if (uiAcc > 200) {
+    uiAcc = 0;
+    unitsEl.textContent = fmt(eco.units);
+    rateEl.textContent = '+' + (eco.rate < 100 ? eco.rate.toFixed(1) : fmt(eco.rate)) + ' /s' + (eco.harmony > 1.005 ? ' · harmony ×' + eco.harmony.toFixed(2) : '');
+    genEl.textContent = 'gen ' + gen.toLocaleString();
+    zoomEl.textContent = 'dish ' + Math.round(RADIUS * 2) + ' wide · ' + (eco.crowd * 100).toFixed(1) + '% full';
+    renderShopIfChanged();
+  }
   requestAnimationFrame(frame);
 }
 
-// A few starter colonies so the dish is alive on first load.
-for (let i = 0; i < 6; i++) {
-  const a = i / 6 * 6.283 + 0.4;
-  seed(N / 2 + Math.cos(a) * 22, N / 2 + Math.sin(a) * 30, 1 + (i % 3), 6);
+let shopKey = '';
+function renderShopIfChanged() {       // re-render only when something visible changes, so buttons stay tappable
+  const key = UPGRADES.map(u => eco.units >= u.cost(eco.lv[u.id])).join() + eco.parts.map(p => p.toFixed(1)).join() + eco.harmony.toFixed(2) + armed + (eco.crowd * 100).toFixed(1);
+  if (key !== shopKey) { shopKey = key; renderShop(); }
 }
-window.__life = { cam, seed, clampCam, get gen() { return gen; } };
-requestAnimationFrame(frame);
+window.__life = { cam, seed, clampCam, eco, save, get gen() { return gen; }, get radius() { return RADIUS; } };
+load().then(() => {
+  colorize(true); colorize(true);
+  cam.scale = 0; clampCam();
+  refreshSpecies(); started = true; last = performance.now();
+  requestAnimationFrame(frame);
+});
 </script>
 </body>
 </html>
