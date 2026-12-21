@@ -57,20 +57,20 @@
 const params = new URLSearchParams(location.search);
 const N = [512, 1024, 2048].includes(+params.get('n')) ? +params.get('n') : 1024;   // world is N x N cells
 const MAX_RADIUS = N / 2 - 4;
-const START_RADIUS = 40, CROWDED = 0.06;                                            // dish grows while more than 6% of it is alive
+const START_RADIUS = 40, CROWDED = 0.15;                                            // dish grows while more than 15% of it is alive
 let RADIUS = START_RADIUS;
 
 // Species: rules are Life-family "birth / survive / states" (states > 2 = cells fade out through dying stages).
 const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
 const SPECIES = [
   null,
-  // eater: a cell dies when 2+ neighbours belong to its eater.   unlock: cost in units.
+  // eater: a cell touched by 2+ of its eater usually turns into it.   unlock: cost in Joules.
   { name: 'Moss',  birth: mask('3'),  survive: mask('23'),    states: 2, hue: 0.62, eater: 0, unlock: 0, density: 0.42,
-    earns: 'a little for every living cell' },                                          // Conway: settles into gardens
-  { name: 'Coral', birth: mask('3'),  survive: mask('45678'), states: 2, hue: 0.14, eater: 3, unlock: 100, density: 0.8,
+    earns: 'for every living cell; feeds any Spark beside it' },                                          // Conway: settles into gardens
+  { name: 'Coral', birth: mask('3'),  survive: mask('45678'), states: 2, hue: 0.14, eater: 3, unlock: 400, density: 0.8,
     earns: 'more the older each cell gets' },                                           // slow, solid growth
-  { name: 'Spark', birth: mask('2'),  survive: mask('345'),   states: 4, hue: 0.88, eater: 0, unlock: 1500, density: 0.45,
-    earns: 'a burst for every new cell born; burns through Coral' },                    // restless, leaves streaks
+  { name: 'Spark', birth: mask('2'),  survive: mask('345'),   states: 4, hue: 0.88, eater: 0, unlock: 4000, density: 0.45,
+    earns: 'for every new cell born; breeds beside Moss and burns through Coral' },                    // restless, leaves streaks
 ];
 
 const canvas = document.getElementById('c');
@@ -87,7 +87,8 @@ uniform sampler2D uState;
 uniform int uSize, uFrame, uDoStep;
 uniform int uBirth[4], uSurvive[4], uStates[4], uEater[4];
 uniform vec4 uBrush;      // x, y, radius, species (0 = none)
-uniform float uDecay, uRadius, uDensity;
+uniform float uDecay, uRadius, uDensity, uIgnite;
+uniform int uFeed;
 out vec4 o;
 float rnd(ivec2 p, int f){
   uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(f) * 2246822519u;
@@ -107,15 +108,15 @@ void main(){
       if (r > 0 && r < 4) c[r]++;                    // fully alive neighbours only, counted per species
     }
     if (sp > 0 && stage == 0) {
-      bool eaten = uEater[sp] > 0 && c[uEater[sp]] >= 2;
-      if (!eaten && ((uSurvive[sp] >> c[sp]) & 1) == 1) age = min(age + 1, 255);
+      if (uEater[sp] > 0 && c[uEater[sp]] >= 2 && rnd(p, uFrame + 5) < uIgnite) { sp = uEater[sp]; age = 0; }   // catches fire: turns into its eater
+      else if (((uSurvive[sp] >> c[sp]) & 1) == 1) age = min(age + 1, 255);
       else { age = 0; if (uStates[sp] > 2) stage = 1; else sp = 0; }
     } else if (sp > 0) {
       stage++;
       if (stage >= uStates[sp] - 1) { sp = 0; stage = 0; }
     } else {
       int best = 0, bc = 0;
-      for (int k = 1; k < 4; k++) if (((uBirth[k] >> c[k]) & 1) == 1) {
+      for (int k = 1; k < 4; k++) if (((uBirth[k] >> c[k]) & 1) == 1 || (k == 3 && c[3] == 1 && c[1] >= uFeed)) {   // Moss feeds Spark: a lone spark beside moss can breed
         if (c[k] > bc || (c[k] == bc && rnd(p, uFrame + k) > .5)) { best = k; bc = c[k]; }
       }
       if (best > 0) { sp = best; stage = 0; age = 0; }
@@ -125,7 +126,7 @@ void main(){
   }
   if (uBrush.w > .5) {
     vec2 d = vec2(p) + .5 - uBrush.xy;
-    if (sp == 0 && dot(d, d) < uBrush.z * uBrush.z && rnd(p, uFrame * 7 + 13) < uDensity) {
+    if (dot(d, d) < uBrush.z * uBrush.z && rnd(p, uFrame * 7 + 13) < uDensity) {
       sp = int(uBrush.w); stage = 0; age = 0; trail = 255; tsp = sp;
     }
   }
@@ -275,6 +276,7 @@ gl.bindVertexArray(gl.createVertexArray());
 const sv = k => new Int32Array(SPECIES.map(s => s ? s[k] : 0));
 gl.useProgram(sim.p);
 gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uDecay, 0.93); gl.uniform1iv(sim.u.uEater, sv('eater'));
+gl.uniform1f(sim.u.uIgnite, 0.8); gl.uniform1i(sim.u.uFeed, 2);   // tuned offline: below ~0.7 Coral takes over, at 1.0 Spark burns everything
 gl.uniform1iv(sim.u.uBirth, sv('birth')); gl.uniform1iv(sim.u.uSurvive, sv('survive')); gl.uniform1iv(sim.u.uStates, sv('states'));
 gl.useProgram(color.p);
 gl.uniform1iv(color.u.uStates, sv('states'));
@@ -394,7 +396,7 @@ document.getElementById('shopBtn').onclick = () => { shopEl.classList.toggle('op
 
 // ---- economy ----------------------------------------------------------------------------------
 // Units per second, before multipliers: Moss per living cell, Coral per fully aged cell, Spark per birth per generation.
-const EARN = { moss: 0.02, coral: 0.004, spark: 0.15 };
+const EARN = { moss: 0.06, coral: 0.004, spark: 0.03 };
 const eco = { units: 0, unlocked: [false, true, false, false], lv: { yield: 0, seed: 0, rain: 0 }, rate: 0, parts: [0, 0, 0], harmony: 1, crowd: 0 };
 const UPGRADES = [
   { id: 'yield', name: 'Richer energy', max: 60,               cost: l => 80 * Math.pow(2.1, l),  desc: l => 'All particles earn ×' + yieldMult(l).toFixed(2) + ' → ×' + yieldMult(l + 1).toFixed(2) },
@@ -423,7 +425,7 @@ function updateIncome() {
   eco.crowd = (c.moss + c.coral + c.spark) / (Math.PI * RADIUS * RADIUS);
   if (eco.crowd > CROWDED && RADIUS < MAX_RADIUS) {           // crowded: the dish slowly widens
     const fitted = cam.scale <= minScale() * 1.02;
-    RADIUS = Math.min(MAX_RADIUS, RADIUS + Math.max(0.5, RADIUS * 0.012));
+    RADIUS = Math.min(MAX_RADIUS, RADIUS + 0.1);
     if (fitted) cam.scale = 0;                                // keep the whole dish in view if it was
     clampCam();
   }
@@ -435,21 +437,29 @@ function buy(u) {
   save(); renderShop();
 }
 let armed = null;
-function renderShop() {
+function renderShop() {                 // full rebuild: only on open and after a tap inside the shop
   if (!shopEl.classList.contains('open')) return;
   const rows = UPGRADES.map((u, i) => {
     const l = eco.lv[u.id], maxed = l >= u.max;
     return `<div class="row"><div class="txt"><b>${u.name} <span>lv ${l}</span></b><span>${maxed ? 'Fully upgraded' : u.desc(l)}</span></div>` +
-      `<button data-up="${i}" ${maxed || eco.units < u.cost(l) ? 'disabled' : ''}>${maxed ? 'Max' : fmt(u.cost(l))}</button></div>`;
+      `<button data-up="${i}">${maxed ? 'Max' : fmt(u.cost(l))}</button></div>`;
   }).join('');
   const earn = [1, 2, 3].map(sp => `<div class="row"><span class="dot" style="color:${cssColor(SPECIES[sp].hue)}"></span><div class="txt"><b>${SPECIES[sp].name}</b>` +
-    `<span>Earns ${SPECIES[sp].earns}</span></div><span>${eco.unlocked[sp] ? '+' + eco.parts[sp - 1].toFixed(1) + ' /s' : '🔒 ' + fmt(SPECIES[sp].unlock)}</span></div>`).join('');
-  shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Energy · harmony ×${eco.harmony.toFixed(2)}</h3>${earn}` +
+    `<span>Earns ${SPECIES[sp].earns}</span></div><span data-earn="${sp}"></span></div>`).join('');
+  shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Energy · harmony ×<span data-f="harmony"></span></h3>${earn}` +
     `<div class="note">Harmony rewards balance: the more evenly your particle types earn, the higher the bonus (up to ×2).</div>` +
-    `<h3>Dish</h3><div class="note">The dish widens by itself while more than ${CROWDED * 100}% of it is alive. Now: ${(eco.crowd * 100).toFixed(1)}%.</div><div class="row"><div class="txt"><b>Rain</b><span>Free seeds fall on their own</span></div><button data-act="rain" class="${rain ? 'on' : ''}">${rain ? 'On' : 'Off'}</button></div>` +
+    `<h3>Dish</h3><div class="note">The dish widens by itself while more than ${CROWDED * 100}% of it is alive. Now: <span data-f="crowd"></span>%.</div><div class="row"><div class="txt"><b>Rain</b><span>Free seeds fall on their own</span></div><button data-act="rain" class="${rain ? 'on' : ''}">${rain ? 'On' : 'Off'}</button></div>` +
     `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Joules and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
     `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including Joules and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
     `<div class="note">Progress saves on this device. On iPhone, use Share → Add to Home Screen and play from there, or Safari may erase the save after a week away.</div>`;
+  updateShop();
+}
+function updateShop() {                 // live numbers, changed in place so buttons are never replaced mid-tap
+  if (!shopEl.classList.contains('open')) return;
+  shopEl.querySelectorAll('[data-up]').forEach(b => { const u = UPGRADES[+b.dataset.up], l = eco.lv[u.id]; b.disabled = l >= u.max || eco.units < u.cost(l); });
+  shopEl.querySelectorAll('[data-earn]').forEach(e => { const sp = +e.dataset.earn; e.textContent = eco.unlocked[sp] ? '+' + eco.parts[sp - 1].toFixed(1) + ' /s' : '🔒 ' + fmt(SPECIES[sp].unlock); });
+  shopEl.querySelector('[data-f="harmony"]').textContent = eco.harmony.toFixed(2);
+  shopEl.querySelector('[data-f="crowd"]').textContent = (eco.crowd * 100).toFixed(1);
 }
 shopEl.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -543,16 +553,11 @@ function frame(now) {
     rateEl.textContent = '+' + (eco.rate < 100 ? eco.rate.toFixed(1) : fmt(eco.rate)) + ' /s' + (eco.harmony > 1.005 ? ' · harmony ×' + eco.harmony.toFixed(2) : '');
     genEl.textContent = 'gen ' + gen.toLocaleString();
     zoomEl.textContent = 'dish ' + Math.round(RADIUS * 2) + ' wide · ' + (eco.crowd * 100).toFixed(1) + '% full';
-    renderShopIfChanged();
+    updateShop();
   }
   requestAnimationFrame(frame);
 }
 
-let shopKey = '';
-function renderShopIfChanged() {       // re-render only when something visible changes, so buttons stay tappable
-  const key = UPGRADES.map(u => eco.units >= u.cost(eco.lv[u.id])).join() + eco.parts.map(p => p.toFixed(1)).join() + eco.harmony.toFixed(2) + armed + (eco.crowd * 100).toFixed(1);
-  if (key !== shopKey) { shopKey = key; renderShop(); }
-}
 window.__life = { cam, seed, clampCam, eco, save, get gen() { return gen; }, get radius() { return RADIUS; } };
 load().then(() => {
   colorize(true); colorize(true);
