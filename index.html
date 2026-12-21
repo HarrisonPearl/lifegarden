@@ -40,7 +40,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="top"><div><div id="units">0<small>Juuls</small></div><div id="rate">+0.0 /s</div></div><div id="meta"><span id="gen">gen 0</span><br><span id="zoom"></span></div></div>
+<div id="top"><div><div id="units">0<small>Joules</small></div><div id="rate">+0.0 /s</div></div><div id="meta"><span id="gen">gen 0</span><br><span id="zoom"></span></div></div>
 <div id="toast"></div>
 <div id="shop"></div>
 <div id="hint">Tap to plant your first Moss</div>
@@ -384,7 +384,7 @@ function refreshSpecies() {
 spButtons.forEach(b => b.onclick = () => {
   const sp = +b.dataset.sp;
   if (!eco.unlocked[sp]) {
-    if (eco.units < SPECIES[sp].unlock) { toast(SPECIES[sp].name + ' unlocks at ' + fmt(SPECIES[sp].unlock) + ' Juuls. It earns ' + SPECIES[sp].earns + '.'); return; }
+    if (eco.units < SPECIES[sp].unlock) { toast(SPECIES[sp].name + ' unlocks at ' + fmt(SPECIES[sp].unlock) + ' Joules. It earns ' + SPECIES[sp].earns + '.'); return; }
     eco.units -= SPECIES[sp].unlock; eco.unlocked[sp] = true; toast(SPECIES[sp].name + ' unlocked. It earns ' + SPECIES[sp].earns + '.'); save();
   }
   selected = sp; refreshSpecies();
@@ -447,8 +447,8 @@ function renderShop() {
   shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Energy · harmony ×${eco.harmony.toFixed(2)}</h3>${earn}` +
     `<div class="note">Harmony rewards balance: the more evenly your particle types earn, the higher the bonus (up to ×2).</div>` +
     `<h3>Dish</h3><div class="note">The dish widens by itself while more than ${CROWDED * 100}% of it is alive. Now: ${(eco.crowd * 100).toFixed(1)}%.</div><div class="row"><div class="txt"><b>Rain</b><span>Free seeds fall on their own</span></div><button data-act="rain" class="${rain ? 'on' : ''}">${rain ? 'On' : 'Off'}</button></div>` +
-    `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Juuls and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
-    `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including Juuls and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
+    `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Joules and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
+    `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including Joules and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
     `<div class="note">Progress saves on this device. On iPhone, use Share → Add to Home Screen and play from there, or Safari may erase the save after a week away.</div>`;
 }
 shopEl.addEventListener('click', e => {
@@ -494,7 +494,7 @@ async function load() {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, d.x0, d.x0, d.size, d.size, gl.RGBA, gl.UNSIGNED_BYTE, d.cells);
   }
   const away = Math.min(OFFLINE_CAP_S, (Date.now() - d.t) / 1000), gain = eco.rate * away;
-  if (away > 60 && gain >= 1) { eco.units += gain; toast('While you were away: +' + fmt(gain) + ' Juuls', 6000); }
+  if (away > 60 && gain >= 1) { eco.units += gain; toast('While you were away: +' + fmt(gain) + ' Joules', 6000); }
   return true;
 }
 addEventListener('visibilitychange', () => { if (document.hidden) save(); });
