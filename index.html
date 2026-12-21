@@ -53,7 +53,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=5"></script>
+<script src="rules.js?v=6"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -63,7 +63,7 @@ const RADII = RULES.ECON.radii(MAX_RADIUS);
 let RADIUS = RADII[0];                                                              // circular dish; bought bigger in the Shop
 
 // Particle rules live in rules.js (shared with tools/balance.js).
-const { PARTICLES: SPECIES, table: T, ECON } = RULES;
+const { PARTICLES: SPECIES, table: T, ECON, EVENTS } = RULES;
 const NUM = T.n, ERASER = -1;
 
 const canvas = document.getElementById('c');
@@ -73,9 +73,11 @@ if (!gl) { document.getElementById('err').style.display = 'flex'; throw new Erro
 const VERT = `#version 300 es
 void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
 
-// State texel: R = particle id, G = age, B = trail strength, A = particle that left the trail | stage << 5.
+// State texel: R = particle id, G = age, A = particle that left the trail | stage << 5.
+// B = trail strength for empty and dying cells; for living cells it holds the synergy that created them this generation (0 = none).
 // Stage 0 = alive, 1-6 = dying, 7 = sprout: a freshly planted seed, still branching out, with G = generations left.
 // uRule texel (attacker, victim): R = neighbours needed, G = what the victim turns into (0 = dies), B = chance, A = alt | altShare << 5.
+// uRule texel (16 + attacker, victim): G = synergy id for that change, B = synergy id for the alt outcome.
 const SIM = `#version 300 es
 precision highp float; precision highp int;
 const int M = 16;
@@ -96,6 +98,8 @@ void main(){
   ivec4 s = ivec4(texelFetch(uState, p, 0) * 255. + .5);
   int sp = s.r, age = s.g, trail = s.b, tsp = s.a & 31, stage = s.a >> 5;
   if (uDoStep == 1) {
+    bool wasAlive = sp > 0 && (stage == 0 || stage == 7);
+    int ev = 0;
     int c[M];
     for (int k = 0; k < M; k++) c[k] = 0;
     int se = 0, ssp = 0, sn = 0;                                      // strongest sprout next door: generations left, particle, how many
@@ -117,9 +121,11 @@ void main(){
         ivec4 t = ivec4(texelFetch(uRule, ivec2(a, sp), 0) * 255. + .5);
         if (t.r > 0 && c[a] >= t.r && rnd(p, uFrame + 5 + a) * 255. < float(t.b)) {
           int into = t.g;
-          if ((t.a >> 5) > 0 && rnd(p, uFrame + 97) * 8. < float(t.a >> 5)) into = t.a & 31;
+          ivec4 te = ivec4(texelFetch(uRule, ivec2(M + a, sp), 0) * 255. + .5);
+          int evId = te.g;
+          if ((t.a >> 5) > 0 && rnd(p, uFrame + 97) * 8. < float(t.a >> 5)) { into = t.a & 31; evId = te.b; }
           age = 0;
-          if (into > 0) sp = into; else if (uStates[sp] > 2) stage = 1; else sp = 0;
+          if (into > 0) { sp = into; ev = evId; } else if (uStates[sp] > 2) stage = 1; else sp = 0;
           taken = true; break;
         }
       }
@@ -141,11 +147,11 @@ void main(){
       }
       if (best > 0) { sp = best; stage = 0; age = 0; }
     }
-    if (sp > 0 && (stage == 0 || stage == 7)) { trail = 255; tsp = sp; }
-    else trail = int(float(trail) * uDecay);
+    if (sp > 0 && (stage == 0 || stage == 7)) { trail = ev; tsp = sp; }
+    else trail = wasAlive ? 255 : int(float(trail) * uDecay);
   }
   if (uBrushOn == 1) {                                              // plant: one sprout cell, uBrush.z = generations it branches for
-    if (p == ivec2(floor(uBrush.xy))) { sp = int(uBrush.w); stage = 7; age = int(uBrush.z); trail = 255; tsp = sp; }
+    if (p == ivec2(floor(uBrush.xy))) { sp = int(uBrush.w); stage = 7; age = int(uBrush.z); trail = 0; tsp = sp; }
   } else if (uBrushOn == 2) {                                       // erase a disc
     vec2 d = vec2(p) + .5 - uBrush.xy;
     if (dot(d, d) < uBrush.z * uBrush.z) { sp = 0; stage = 0; age = 0; }
@@ -206,6 +212,23 @@ void main(){
   o = uvec4(nA | (bA << 13), gA, nB | (bB << 13), gB);
 }`;
 
+// Synergy census: counts living cells by the synergy that created them this generation, eight ids per pass.
+const STATS_EV = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uState;
+uniform int uBlock, uBase;
+out uvec4 o;
+void main(){
+  ivec2 b = ivec2(gl_FragCoord.xy) * uBlock;
+  uint n[8] = uint[8](0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+  for (int y = 0; y < uBlock; y++) for (int x = 0; x < uBlock; x++) {
+    ivec4 s = ivec4(texelFetch(uState, b + ivec2(x, y), 0) * 255. + .5);
+    int e = s.b - uBase;
+    if (s.r > 0 && (s.a >> 5) == 0 && e >= 0 && e < 8) n[e]++;
+  }
+  o = uvec4(n[0] | (n[1] << 16), n[2] | (n[3] << 16), n[4] | (n[5] << 16), n[6] | (n[7] << 16));
+}`;
+
 const VIEW = `#version 300 es
 precision highp float;
 uniform sampler2D uCur, uPrev;
@@ -227,14 +250,14 @@ void main(){
     col *= mix(1., smoothstep(0., 1.5 / uScale, edge - .06), smoothstep(5., 9., uScale));
   }
   vec2 uv = w / uSize;
-  vec3 glow = both(uv, lod + 2.) * .45 + both(uv, lod + 4.) * .5 + both(uv, lod + 6.) * .35;
+  vec3 glow = both(uv, lod + 2.) * .16 + both(uv, lod + 4.) * .16 + both(uv, lod + 6.) * .12;   // kept low: a food-chain dish is mostly full
   glow *= smoothstep(uRadius * 1.12, uRadius, length(w - .5 * uSize));   // no glow smear outside the dish
   float r = length(w - .5 * uSize);
   float inside = smoothstep(uRadius + 1., uRadius - 1., r);
   vec3 bg = mix(vec3(.012, .008, .03), vec3(.03, .02, .07), inside);
   bg += vec3(.25, .18, .5) * exp(-abs(r - uRadius) * uScale * .12) * .5;   // dish rim
   col = bg + col + glow;
-  col = 1. - exp(-col * 1.6);
+  col = 1. - exp(-col * 1.9);
   o = vec4(pow(col, vec3(.9)), 1.);
 }`;
 
@@ -271,7 +294,7 @@ function target(mips) {
   return { tex, fb };
 }
 
-const sim = program(SIM), color = program(COLOR), view = program(VIEW), stats = program(STATS);
+const sim = program(SIM), color = program(COLOR), view = program(VIEW), stats = program(STATS), statsEv = program(STATS_EV);
 const SB = 32, statsTex = gl.createTexture(), statsFb = gl.createFramebuffer(), statsBuf = new Uint32Array(SB * SB * 4);
 gl.bindTexture(gl.TEXTURE_2D, statsTex);
 gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32UI, SB, SB);
@@ -297,6 +320,25 @@ function census() {                    // per particle: living cells, cells born
   }
   return out;
 }
+function censusEvents() {              // how many times each synergy happened in the latest generation
+  const out = EVENTS.map(() => 0);
+  gl.useProgram(statsEv.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, statsFb);
+  gl.viewport(0, 0, SB, SB);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
+  gl.uniform1i(statsEv.u.uBlock, N / SB);
+  for (let base = 1; base < EVENTS.length; base += 8) {
+    gl.uniform1i(statsEv.u.uBase, base);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, SB, SB, gl.RGBA_INTEGER, gl.UNSIGNED_INT, statsBuf);
+    for (let i = 0; i < statsBuf.length; i++) {
+      const id = base + (i & 3) * 2;
+      if (id < out.length) out[id] += statsBuf[i] & 0xffff;
+      if (id + 1 < out.length) out[id + 1] += statsBuf[i] >>> 16;
+    }
+  }
+  return out;
+}
 const state = [target(false), target(false)], colors = [target(true), target(true)];
 let cur = 0, ccur = 0, gen = 0, paintCount = 0;
 gl.bindVertexArray(gl.createVertexArray());
@@ -306,11 +348,14 @@ gl.useProgram(sim.p);
 gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uDecay, 0.93); gl.uniform1i(sim.u.uNum, NUM); gl.uniform1i(sim.u.uState, 0); gl.uniform1i(sim.u.uRule, 1);
 for (const [u, k] of [['uBirth', 'birth'], ['uSurvive', 'survive'], ['uStates', 'states'], ['uFeedBy', 'feedBy'], ['uFeedOwn', 'feedOwn'], ['uFeedAt', 'feedAt'], ['uSproutMax', 'sproutMax']]) gl.uniform1iv(sim.u[u], pad(T[k], Int32Array));
 for (const [u, k] of [['uBirthP', 'birthP'], ['uFade', 'fade'], ['uFeedP', 'feedP'], ['uSproutP', 'sproutP'], ['uAgeP', 'ageP']]) gl.uniform1fv(sim.u[u], pad(T[k], Float32Array));
-const ruleData = new Uint8Array(T.MAX * T.MAX * 4);
-T.take.forEach((row, v) => row.forEach((t, a) => { if (t) ruleData.set([t.at, t.into, Math.round(t.p * 255), t.alt | (t.altShare << 5)], (v * T.MAX + a) * 4); }));
+const ruleData = new Uint8Array(2 * T.MAX * T.MAX * 4);
+T.take.forEach((row, v) => row.forEach((t, a) => { if (t) {
+  ruleData.set([t.at, t.into, Math.max(1, Math.round(t.p * 255)), t.alt | (t.altShare << 5)], (v * 2 * T.MAX + a) * 4);
+  ruleData.set([0, t.ev, t.evAlt, 0], (v * 2 * T.MAX + T.MAX + a) * 4);
+} }));
 const ruleTex = gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D, ruleTex);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, T.MAX, T.MAX, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruleData);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 2 * T.MAX, T.MAX, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruleData);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 gl.useProgram(color.p);
 gl.uniform1iv(color.u.uStates, pad(T.states, Int32Array));
@@ -436,7 +481,7 @@ spButtons.forEach(b => b.onclick = () => {
   const sp = +b.dataset.sp, s = SPECIES[sp];
   if (sp !== ERASER && !eco.unlocked[sp]) {
     if (eco.units < s.unlock) { toast(s.name + ' unlocks at ' + fmt(s.unlock) + ' Joules. ' + s.blurb); return; }
-    eco.units -= s.unlock; eco.unlocked[sp] = true; toast(s.name + ' unlocked. ' + s.blurb + ' Earns ' + s.earns + '. ' + fmt(s.cost) + ' Joules a tap.', 6000); save();
+    eco.units -= s.unlock; eco.unlocked[sp] = true; toast(s.name + ' unlocked. ' + s.blurb + ' ' + fmt(s.cost) + ' Joules a tap.', 7000); save();
   }
   selected = sp; refreshSpecies();
 });
@@ -445,7 +490,7 @@ document.getElementById('shopBtn').onclick = () => { shopEl.classList.toggle('op
 
 // ---- economy ----------------------------------------------------------------------------------
 // What each particle earns is set in rules.js.
-const eco = { units: ECON.start, unlocked: SPECIES.map((s, i) => i === 1), lv: { dish: 0, yield: 0, seed: 0 }, rate: 0, parts: SPECIES.map(() => 0), harmony: 1, crowd: 0 };
+const eco = { units: ECON.start, unlocked: SPECIES.map((s, i) => i === 1), lv: { dish: 0, yield: 0, seed: 0 }, rate: 0, parts: SPECIES.map(() => 0), syn: EVENTS.map(() => 0), total: 0, harmony: 1, crowd: 0 };
 const EARNERS = SPECIES.filter(s => s && s.earn).length;
 const UPGRADES = [
   { id: 'dish',  name: 'Bigger dish',   max: RADII.length - 1, cost: ECON.upgrades.dish.cost,  desc: l => 'Room to grow: ' + RADII[l] * 2 + ' → ' + RADII[Math.min(l + 1, RADII.length - 1)] * 2 + ' cells wide' },
@@ -462,10 +507,10 @@ function fmt(n) {
 }
 function updateIncome() {
   const c = census();
-  const inc = ECON.income(c, eco.unlocked, eco.lv.yield);          // the same sum the playtest bots use
-  eco.harmony = inc.harmony; eco.parts = inc.parts;
+  const inc = ECON.income(c, censusEvents(), eco.unlocked, eco.lv.yield);   // the same sum the playtest bots use
+  eco.harmony = inc.harmony; eco.parts = inc.parts; eco.syn = inc.syn; eco.total = inc.total;
   // Birth income is bursty, so smooth the rate a little.
-  eco.rate += (eco.parts.reduce((a, b) => a + b, 0) - eco.rate) * 0.35;
+  eco.rate += (eco.total - eco.rate) * 0.35;
   eco.census = c;
   eco.crowd = SPECIES.reduce((a, s, i) => a + (s && s.living ? c[i].n : 0), 0) / (Math.PI * RADIUS * RADIUS);
 }
@@ -490,9 +535,11 @@ function renderShop() {                 // full rebuild: only on open and after 
       `<button data-up="${i}">${maxed ? 'Max' : fmt(u.cost(l))}</button></div>`;
   }).join('');
   const earn = SPECIES.map((s, sp) => !s ? '' : `<div class="row"><span class="dot" style="color:${cssColor(sp)}"></span><div class="txt"><b>${s.name}</b>` +
-    `<span>${s.blurb} Earns ${s.earns}. Costs ${fmt(s.cost)} a tap.</span></div><span data-earn="${sp}"></span></div>`).join('');
-  shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Particles · harmony ×<span data-f="harmony"></span></h3>${earn}` +
-    `<div class="note">Harmony rewards balance: the more evenly your particle types earn, the higher the bonus (up to ×${(1 + 0.5 * (EARNERS - 1)).toFixed(1)}).</div>` +
+    `<span>${s.blurb} Costs ${fmt(s.cost)} a tap.</span></div><span data-earn="${sp}"></span></div>`).join('');
+  const syn = EVENTS.map((e, id) => !e ? '' : `<div class="row"><span class="dot" style="color:${cssColor(e.a)}"></span><span class="dot" style="color:${cssColor(e.b)};margin-left:-14px"></span>` +
+    `<div class="txt"><b>${e.name}</b><span>${SPECIES[e.a].name} + ${SPECIES[e.b].name}</span></div><span data-syn="${id}"></span></div>`).join('');
+  shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Synergies</h3>${syn}<div class="note">Most of your Joules come from particles acting on each other. Each new particle opens a new synergy.</div><h3>Particles · harmony ×<span data-f="harmony"></span></h3>${earn}` +
+    `<div class="note">Harmony rewards balance: the more evenly your particle types share the dish, the higher the bonus (up to ×${(1 + 0.5 * (EARNERS - 1)).toFixed(1)}).</div>` +
     `<h3>Dish</h3><div class="note">The dish is <span data-f="crowd"></span>% full. Buy Bigger dish above when it gets crowded.</div>` +
     `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Joules and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
     `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including Joules and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
@@ -503,6 +550,7 @@ function updateShop() {                 // live numbers, changed in place so but
   if (!shopEl.classList.contains('open')) return;
   shopEl.querySelectorAll('[data-up]').forEach(b => { const u = UPGRADES[+b.dataset.up], l = eco.lv[u.id]; b.disabled = l >= u.max || eco.units < u.cost(l); });
   shopEl.querySelectorAll('[data-earn]').forEach(e => { const sp = +e.dataset.earn; e.textContent = !eco.unlocked[sp] ? '🔒 ' + fmt(SPECIES[sp].unlock) : SPECIES[sp].earn ? '+' + eco.parts[sp].toFixed(1) + ' /s' : ''; });
+  shopEl.querySelectorAll('[data-syn]').forEach(e => { const ev = EVENTS[+e.dataset.syn]; e.textContent = eco.unlocked[ev.a] && eco.unlocked[ev.b] ? '+' + eco.syn[+e.dataset.syn].toFixed(1) + ' /s' : '🔒'; });
   shopEl.querySelector('[data-f="harmony"]').textContent = eco.harmony.toFixed(2);
   shopEl.querySelector('[data-f="crowd"]').textContent = (eco.crowd * 100).toFixed(1);
 }
