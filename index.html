@@ -53,17 +53,17 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=4"></script>
+<script src="rules.js?v=5"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
 const N = [512, 1024, 2048].includes(+params.get('n')) ? +params.get('n') : 1024;   // world is N x N cells
 const MAX_RADIUS = N / 2 - 4;
-const RADII = [40]; while (RADII[RADII.length - 1] < MAX_RADIUS) RADII.push(Math.min(MAX_RADIUS, Math.round(RADII[RADII.length - 1] * 1.3)));
+const RADII = RULES.ECON.radii(MAX_RADIUS);
 let RADIUS = RADII[0];                                                              // circular dish; bought bigger in the Shop
 
 // Particle rules live in rules.js (shared with tools/balance.js).
-const { PARTICLES: SPECIES, table: T } = RULES;
+const { PARTICLES: SPECIES, table: T, ECON } = RULES;
 const NUM = T.n, ERASER = -1;
 
 const canvas = document.getElementById('c');
@@ -445,15 +445,15 @@ document.getElementById('shopBtn').onclick = () => { shopEl.classList.toggle('op
 
 // ---- economy ----------------------------------------------------------------------------------
 // What each particle earns is set in rules.js.
-const eco = { units: 30, unlocked: SPECIES.map((s, i) => i === 1), lv: { dish: 0, yield: 0, seed: 0 }, rate: 0, parts: SPECIES.map(() => 0), harmony: 1, crowd: 0 };
+const eco = { units: ECON.start, unlocked: SPECIES.map((s, i) => i === 1), lv: { dish: 0, yield: 0, seed: 0 }, rate: 0, parts: SPECIES.map(() => 0), harmony: 1, crowd: 0 };
 const EARNERS = SPECIES.filter(s => s && s.earn).length;
 const UPGRADES = [
-  { id: 'dish',  name: 'Bigger dish',   max: RADII.length - 1, cost: l => 500 * Math.pow(3.5, l),  desc: l => 'Room to grow: ' + RADII[l] * 2 + ' → ' + RADII[Math.min(l + 1, RADII.length - 1)] * 2 + ' cells wide' },
-  { id: 'yield', name: 'Richer energy', max: 60,               cost: l => 80 * Math.pow(2.1, l),  desc: l => 'All particles earn ×' + yieldMult(l).toFixed(2) + ' → ×' + yieldMult(l + 1).toFixed(2) },
-  { id: 'seed',  name: 'Bigger seeds',  max: 7,                cost: l => 60 * Math.pow(3, l),    desc: l => 'Each planted seed branches further: ' + (4 + l) + (l < 7 ? ' → ' + (5 + l) : '') + ' steps' },
+  { id: 'dish',  name: 'Bigger dish',   max: RADII.length - 1, cost: ECON.upgrades.dish.cost,  desc: l => 'Room to grow: ' + RADII[l] * 2 + ' → ' + RADII[Math.min(l + 1, RADII.length - 1)] * 2 + ' cells wide' },
+  { id: 'yield', name: 'Richer energy', max: ECON.upgrades.yield.max, cost: ECON.upgrades.yield.cost,  desc: l => 'All particles earn ×' + yieldMult(l).toFixed(2) + ' → ×' + yieldMult(l + 1).toFixed(2) },
+  { id: 'seed',  name: 'Bigger seeds',  max: ECON.upgrades.seed.max, cost: ECON.upgrades.seed.cost,    desc: l => 'Each planted seed branches further: ' + (4 + l) + (l < 7 ? ' → ' + (5 + l) : '') + ' steps' },
 ];
-const yieldMult = l => Math.pow(1.2, l);
-const seedEnergy = () => 4 + eco.lv.seed;        // generations a planted seed branches for
+const yieldMult = ECON.yieldMult;
+const seedEnergy = () => ECON.seedEnergy(eco.lv.seed);        // generations a planted seed branches for
 function fmt(n) {
   if (n < 1000) return Math.floor(n).toString();
   const u = ['K', 'M', 'B', 'T', 'Qa', 'Qi']; let i = -1;
@@ -462,11 +462,8 @@ function fmt(n) {
 }
 function updateIncome() {
   const c = census();
-  const parts = SPECIES.map((s, i) => !s || !s.earn || !eco.unlocked[i] ? 0 : s.earn.rate * (s.earn.by === 'cell' ? c[i].n : s.earn.by === 'youth' ? c[i].n * s.earn.floor + (1 - s.earn.floor) * (c[i].n - c[i].age / 255) : c[i].births));
-  const sum = parts.reduce((a, b) => a + b, 0), sq = parts.reduce((a, b) => a + b * b, 0);
-  // Harmony: x1 when one particle type earns everything, rising by half for each extra type earning an equal share.
-  eco.harmony = sum > 0 ? 1 + 0.5 * (sum * sum / sq - 1) : 1;
-  eco.parts = parts.map(p => p * yieldMult(eco.lv.yield) * eco.harmony);
+  const inc = ECON.income(c, eco.unlocked, eco.lv.yield);          // the same sum the playtest bots use
+  eco.harmony = inc.harmony; eco.parts = inc.parts;
   // Birth income is bursty, so smooth the rate a little.
   eco.rate += (eco.parts.reduce((a, b) => a + b, 0) - eco.rate) * 0.35;
   eco.census = c;

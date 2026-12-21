@@ -19,19 +19,19 @@
       density: 0.5, sproutMax: 2, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .06 },
       blurb: 'Settles into small gardens. Feeds Spark, drinks Dew, thrives on Ash.', earns: 'for every living cell' },
     { id: 'coral', name: 'Coral', tier: 1, birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .2,
-      density: 0.8, sproutMax: 8, cost: 40, unlock: 400, living: true, wild: true, ageP: 1 / 7, earn: { by: 'youth', rate: .005, floor: .2 },
+      density: 0.8, sproutMax: 8, cost: 40, unlock: 2500, living: true, wild: true, ageP: 1 / 7, earn: { by: 'youth', rate: .01, floor: .2 },
       blurb: 'Slow, solid growth that pales to blue with age. Burns when Spark touches it, leaving Ash.', earns: 'most when young, fading to a fifth over about three minutes; burn old growth to make room for new' },
     { id: 'spark', name: 'Spark', tier: 1, birth: '2', survive: '345', states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
-      density: 0.5, sproutMax: 2, cost: 150, unlock: 4000, living: true, wild: true, earn: { by: 'birth', rate: .03 },
+      density: 0.5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .3 },
       blurb: 'Restless fire. Breeds beside Moss, burns Coral, dies in Dew.', earns: 'for every new cell born' },
     { id: 'stone', name: 'Stone', tier: 2, birth: '', survive: ALL, states: 2, hue: 0, sat: .06, val: .5, ageShift: 0,
-      density: 1, sproutMax: 8, cost: 100, unlock: 12000, living: false, wild: false, earn: null,
-      blurb: 'Does nothing and blocks everything. Build walls and pens.', earns: 'nothing: it is a building tool' },
+      density: 1, sproutMax: 8, cost: 30, unlock: 8000, living: false, wild: false, earn: null,
+      blurb: 'Blocks everything. Coral climbs along it and never ages while touching it.', earns: 'nothing itself: it keeps the Coral beside it young' },
     { id: 'dew', name: 'Dew', tier: 2, birth: '345678', birthP: .03, survive: ALL, fade: .002, states: 2, hue: .45, sat: .45, val: .95, ageShift: 0,
-      density: 0.9, sproutMax: 8, cost: 300, unlock: 30000, living: false, wild: true, earn: { by: 'cell', rate: .01 },
+      density: 0.9, sproutMax: 8, cost: 60, unlock: 400000, living: false, wild: true, earn: { by: 'cell', rate: .06 },
       blurb: 'A slow-spreading puddle. Puts out Spark and makes Moss grow fast.', earns: 'a little for every cell' },
     { id: 'ash', name: 'Ash', tier: 2, birth: '', survive: ALL, fade: .015, states: 2, hue: .9, sat: .12, val: .32, ageShift: 0,
-      density: 0.7, sproutMax: 8, cost: 200, unlock: 80000, living: false, wild: false, earn: { by: 'birth', rate: .05 },
+      density: 0.7, sproutMax: 8, cost: 25, unlock: 3000000, living: false, wild: false, earn: { by: 'birth', rate: 40 },
       blurb: 'Left where Coral burns. Fades with time; Moss grows over it eagerly.', earns: 'for every new cell of Ash made' },
   ];
 
@@ -42,7 +42,8 @@
     { victim: 'spark', by: 'dew',   at: 1, p: 1, into: null },                               // Dew puts Spark out
     { victim: 'dew',   by: 'spark', at: 1, p: .5, into: null },                              // ...and boils away doing it
     { victim: 'dew',   by: 'moss',  at: 2, p: .5, into: 'moss' },                            // Moss drinks Dew
-    { victim: 'ash',   by: 'moss',  at: 2, p: 1, into: 'moss' },                             // Moss grows over Ash
+    { victim: 'ash',   by: 'moss',  at: 1, p: 1, into: 'moss' },                             // Moss grows over Ash
+    { victim: 'coral', by: 'stone', at: 1, p: .05, into: 'coral' },                          // Coral touching Stone keeps being renewed: it never ages
   ];
 
   // An empty cell with exactly `own` neighbours of `who` and at least `at` of `helper` gives birth to `who`.
@@ -50,6 +51,7 @@
   const FEEDS = [
     { who: 'spark', helper: 'moss', own: 1, at: 2, p: 1 },                                   // a lone Spark beside Moss can breed
     { who: 'moss',  helper: 'dew',  own: 2, at: 1, p: 1 },                                   // Moss needs less company beside Dew
+    { who: 'coral', helper: 'stone', own: 2, at: 1, p: 1 },                                  // Coral climbs along Stone
   ];
 
   const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
@@ -67,7 +69,32 @@
   for (const f of FEEDS) { const k = idOf(f.who); table.feedBy[k] = idOf(f.helper); table.feedOwn[k] = f.own; table.feedAt[k] = f.at; table.feedP[k] = f.p; }
   for (const t of TAKES) table.take[idOf(t.victim)][idOf(t.by)] = { at: t.at, p: t.p, into: idOf(t.into), alt: idOf(t.alt), altShare: t.altShare || 0 };
 
-  const RULES = { PARTICLES, TAKES, FEEDS, table, idOf };
+  // The economy, shared so the playtest bots (tools/playtest.js) play exactly the game's numbers.
+  const ECON = {
+    start: 30,                                        // Joules a new game begins with
+    radii(maxRadius) { const r = [40]; while (r[r.length - 1] < maxRadius) r.push(Math.min(maxRadius, Math.round(r[r.length - 1] * 1.3))); return r; },
+    upgrades: {
+      dish:  { cost: l => 2000 * Math.pow(6, l) },   // max level depends on the world size
+      yield: { max: 60, cost: l => 300 * Math.pow(2.6, l) },
+      seed:  { max: 7,  cost: l => 400 * Math.pow(5, l) },
+    },
+    yieldMult: l => Math.pow(1.2, l),
+    seedEnergy: l => 4 + l,                           // generations a planted seed branches for
+    // census[i] = { n: living cells, births: cells born this generation, age: summed age (0-255 each) }
+    income(census, unlocked, yieldLv) {
+      const parts = PARTICLES.map((s, i) => !s || !s.earn || !unlocked[i] ? 0 : s.earn.rate * (
+        s.earn.by === 'cell' ? census[i].n :
+        s.earn.by === 'youth' ? census[i].n * s.earn.floor + (1 - s.earn.floor) * (census[i].n - census[i].age / 255) :
+        census[i].births));
+      const sum = parts.reduce((a, b) => a + b, 0), sq = parts.reduce((a, b) => a + b * b, 0);
+      // Harmony: x1 when one particle type earns everything, rising by half for each extra type earning an equal share.
+      const harmony = sum > 0 ? 1 + 0.5 * (sum * sum / sq - 1) : 1;
+      const mult = ECON.yieldMult(yieldLv) * harmony;
+      return { parts: parts.map(p => p * mult), harmony, total: sum * mult };
+    },
+  };
+
+  const RULES = { PARTICLES, TAKES, FEEDS, ECON, table, idOf };
   root.RULES = RULES;
   if (typeof module !== 'undefined') module.exports = RULES;
 })(typeof window !== 'undefined' ? window : globalThis);
