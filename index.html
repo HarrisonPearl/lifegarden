@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05030d">
+<title>Life Garden (prototype)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05030d; overflow: hidden; overscroll-behavior: none; }
+  body { font: 14px/1.2 system-ui, -apple-system, sans-serif; color: #e8e4ff; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #top { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; pointer-events: none; opacity: .7; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000; }
+  #hint { position: fixed; left: 0; right: 0; top: 22%; text-align: center; pointer-events: none; font-size: 16px; opacity: .85; transition: opacity 1.2s; text-shadow: 0 1px 8px #000; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 8px; justify-content: center; align-items: center; background: linear-gradient(transparent, rgba(5,3,13,.85) 45%); }
+  button { font: inherit; color: inherit; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); border-radius: 14px; height: 48px; min-width: 48px; padding: 0 12px; display: flex; align-items: center; gap: 8px; }
+  button.on { background: rgba(255,255,255,.2); border-color: rgba(255,255,255,.7); }
+  .dot { width: 18px; height: 18px; border-radius: 5px; box-shadow: 0 0 10px currentColor; background: currentColor; }
+  .sp { flex: 1; max-width: 120px; justify-content: center; }
+  .sp span.name { color: #e8e4ff; }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="top"><span id="gen">gen 0</span><span id="zoom"></span></div>
+<div id="hint">Tap to seed life · drag to move · pinch to zoom</div>
+<div id="bar">
+  <button class="sp" data-sp="1"><span class="dot"></span><span class="name">Moss</span></button>
+  <button class="sp" data-sp="2"><span class="dot"></span><span class="name">Coral</span></button>
+  <button class="sp" data-sp="3"><span class="dot"></span><span class="name">Spark</span></button>
+  <button id="rain" title="Seeds fall on their own">Rain</button>
+  <button id="pause" title="Pause">❚❚</button>
+  <button id="reset" title="Empty the dish">↺</button>
+</div>
+<div id="err">This needs WebGL2, which this browser doesn't support.</div>
+<script>
+'use strict';
+const params = new URLSearchParams(location.search);
+const N = [512, 1024, 2048].includes(+params.get('n')) ? +params.get('n') : 1024;   // world is N x N cells
+const RADIUS = N / 2 - 4;                                                           // circular dish
+
+// Species: rules are Life-family "birth / survive / states" (states > 2 = cells fade out through dying stages).
+const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
+const SPECIES = [
+  null,
+  { name: 'Moss',  birth: mask('3'),  survive: mask('23'),    states: 2, hue: 0.62 },  // Conway: settles into gardens
+  { name: 'Coral', birth: mask('3'),  survive: mask('45678'), states: 2, hue: 0.14 },  // slow, solid growth
+  { name: 'Spark', birth: mask('2'),  survive: mask('345'),   states: 4, hue: 0.88 },  // restless, leaves streaks
+];
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!gl) { document.getElementById('err').style.display = 'flex'; throw new Error('no webgl2'); }
+
+const VERT = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
+
+// State texel: R = species | stage<<2, G = age, B = trail strength, A = species that left the trail.
+const SIM = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uState;
+uniform int uSize, uFrame, uDoStep;
+uniform int uBirth[4], uSurvive[4], uStates[4];
+uniform vec4 uBrush;      // x, y, radius, species (0 = none)
+uniform float uDecay, uRadius;
+out vec4 o;
+float rnd(ivec2 p, int f){
+  uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(f) * 2246822519u;
+  h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16;
+  return float(h & 0xffffffu) / 16777216.;
+}
+ivec4 get(ivec2 p){ return ivec4(texelFetch(uState, p & (uSize - 1), 0) * 255. + .5); }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec4 s = get(p);
+  int sp = s.r & 3, stage = s.r >> 2, age = s.g, trail = s.b, tsp = s.a;
+  if (uDoStep == 1) {
+    int c[4] = int[4](0, 0, 0, 0);
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+      if (dx == 0 && dy == 0) continue;
+      int r = get(p + ivec2(dx, dy)).r;
+      if (r > 0 && r < 4) c[r]++;                    // fully alive neighbours only, counted per species
+    }
+    if (sp > 0 && stage == 0) {
+      if (((uSurvive[sp] >> c[sp]) & 1) == 1) age = min(age + 1, 255);
+      else { age = 0; if (uStates[sp] > 2) stage = 1; else sp = 0; }
+    } else if (sp > 0) {
+      stage++;
+      if (stage >= uStates[sp] - 1) { sp = 0; stage = 0; }
+    } else {
+      int best = 0, bc = 0;
+      for (int k = 1; k < 4; k++) if (((uBirth[k] >> c[k]) & 1) == 1) {
+        if (c[k] > bc || (c[k] == bc && rnd(p, uFrame + k) > .5)) { best = k; bc = c[k]; }
+      }
+      if (best > 0) { sp = best; stage = 0; age = 0; }
+    }
+    if (sp > 0 && stage == 0) { trail = 255; tsp = sp; }
+    else trail = int(float(trail) * uDecay);
+  }
+  if (uBrush.w > .5) {
+    vec2 d = vec2(p) + .5 - uBrush.xy;
+    if (sp == 0 && dot(d, d) < uBrush.z * uBrush.z && rnd(p, uFrame * 7 + 13) < .42) {
+      sp = int(uBrush.w); stage = 0; age = 0; trail = 255; tsp = sp;
+    }
+  }
+  vec2 dc = vec2(p) + .5 - float(uSize) * .5;
+  if (dot(dc, dc) > uRadius * uRadius) { sp = 0; stage = 0; age = 0; trail = 0; }
+  o = vec4(float(sp | (stage << 2)), float(age), float(trail), float(tsp)) / 255.;
+}`;
+
+// Turns state into colour once per generation; the mip chain of this texture gives zoomed-out views and glow.
+const COLOR = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uState;
+uniform float uHue[4], uTime;
+uniform int uStates[4];
+out vec4 o;
+vec3 pal(float t){ return .5 + .5 * cos(6.28318 * (t + vec3(0., .33, .67))); }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec4 s = ivec4(texelFetch(uState, p, 0) * 255. + .5);
+  int sp = s.r & 3, stage = s.r >> 2;
+  float wave = .07 * sin(dot(vec2(p), vec2(.011, .017)) + uTime * .12);
+  vec3 col;
+  if (sp > 0 && stage == 0) {
+    float age = float(s.g);
+    col = pal(uHue[sp] + age * .0012 + wave);
+    col = mix(col, vec3(1.), age < 2. ? .55 : .0);               // newborn flash
+  } else if (sp > 0) {
+    float f = 1. - float(stage) / float(uStates[sp] - 1);
+    col = pal(uHue[sp] + .16 * (1. - f) + wave) * (.2 + .5 * f);
+  } else {
+    float tr = float(s.b) / 255.;
+    col = pal(uHue[s.a] + .2 + wave) * tr * tr * .38;
+  }
+  o = vec4(col, 1.);
+}`;
+
+const VIEW = `#version 300 es
+precision highp float;
+uniform sampler2D uCur, uPrev;
+uniform float uMix, uScale, uSize, uRadius;
+uniform vec2 uCenter, uRes;
+out vec4 o;
+vec3 both(vec2 uv, float lod){ return mix(textureLod(uPrev, uv, lod).rgb, textureLod(uCur, uv, lod).rgb, uMix); }
+void main(){
+  vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 w = uCenter + (px - .5 * uRes) / uScale;
+  float lod = max(0., -log2(uScale));
+  // crisp, anti-aliased cell edges when zoomed in; mip-filtered when zoomed out
+  vec2 seam = floor(w + .5);
+  vec2 ws = seam + clamp((w - seam) * uScale, -.5, .5);
+  vec3 col = both(ws / uSize, lod);
+  if (uScale > 5.) {                                             // thin gaps between cells up close
+    vec2 f = abs(fract(w) - .5);
+    float edge = .5 - max(f.x, f.y);
+    col *= mix(1., smoothstep(0., 1.5 / uScale, edge - .06), smoothstep(5., 9., uScale));
+  }
+  vec2 uv = w / uSize;
+  vec3 glow = both(uv, lod + 2.) * .45 + both(uv, lod + 4.) * .5 + both(uv, lod + 6.) * .35;
+  glow *= smoothstep(uRadius * 1.12, uRadius, length(w - .5 * uSize));   // no glow smear outside the dish
+  float r = length(w - .5 * uSize);
+  float inside = smoothstep(uRadius + 1., uRadius - 1., r);
+  vec3 bg = mix(vec3(.012, .008, .03), vec3(.03, .02, .07), inside);
+  bg += vec3(.25, .18, .5) * exp(-abs(r - uRadius) * uScale * .12) * .5;   // dish rim
+  col = bg + col + glow;
+  col = 1. - exp(-col * 1.6);
+  o = vec4(pow(col, vec3(.9)), 1.);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(frag) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, frag));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+    const name = gl.getActiveUniform(p, i).name.replace('[0]', '');
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+function target(mips) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, mips ? gl.LINEAR : gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  if (mips) gl.generateMipmap(gl.TEXTURE_2D);
+  return { tex, fb };
+}
+
+const sim = program(SIM), color = program(COLOR), view = program(VIEW);
+const state = [target(false), target(false)], colors = [target(true), target(true)];
+let cur = 0, ccur = 0, gen = 0, paintCount = 0;
+gl.bindVertexArray(gl.createVertexArray());
+
+const sv = k => new Int32Array(SPECIES.map(s => s ? s[k] : 0));
+gl.useProgram(sim.p);
+gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uRadius, RADIUS); gl.uniform1f(sim.u.uDecay, 0.93);
+gl.uniform1iv(sim.u.uBirth, sv('birth')); gl.uniform1iv(sim.u.uSurvive, sv('survive')); gl.uniform1iv(sim.u.uStates, sv('states'));
+gl.useProgram(color.p);
+gl.uniform1iv(color.u.uStates, sv('states'));
+gl.uniform1fv(color.u.uHue, new Float32Array(SPECIES.map(s => s ? s.hue : 0)));
+
+function simPass(doStep, brush) {
+  gl.useProgram(sim.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, state[1 - cur].fb);
+  gl.viewport(0, 0, N, N);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
+  gl.uniform1i(sim.u.uDoStep, doStep ? 1 : 0);
+  gl.uniform1i(sim.u.uFrame, gen * 31 + paintCount++);
+  gl.uniform4f(sim.u.uBrush, ...(brush ? [brush.x, brush.y, brush.r, brush.sp] : [0, 0, 0, 0]));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  cur = 1 - cur;
+  if (doStep) gen++;
+}
+function colorize(advance) {
+  if (advance) ccur = 1 - ccur;
+  gl.useProgram(color.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, colors[ccur].fb);
+  gl.viewport(0, 0, N, N);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
+  gl.uniform1f(color.u.uTime, gen / 10);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindTexture(gl.TEXTURE_2D, colors[ccur].tex);
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+
+// ---- view -------------------------------------------------------------------------------------
+let dpr = 1, W = 1, H = 1;
+const cam = { x: N / 2, y: N / 2, scale: 8 };       // scale = device pixels per cell
+const minScale = () => Math.min(W, H) / (2 * RADIUS) * 0.92;
+const maxScale = () => 40 * dpr;
+function clampCam() {
+  cam.scale = Math.min(maxScale(), Math.max(minScale(), cam.scale));
+  const dx = cam.x - N / 2, dy = cam.y - N / 2, d = Math.hypot(dx, dy);
+  if (d > RADIUS) { cam.x = N / 2 + dx / d * RADIUS; cam.y = N / 2 + dy / d * RADIUS; }
+}
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = canvas.width = Math.round(canvas.clientWidth * dpr);
+  H = canvas.height = Math.round(canvas.clientHeight * dpr);
+  clampCam();
+}
+addEventListener('resize', resize); resize();
+cam.scale = 7 * dpr;
+const toWorld = (cx, cy) => ({ x: cam.x + (cx * dpr - W / 2) / cam.scale, y: cam.y + (cy * dpr - H / 2) / cam.scale });
+function zoomAt(cx, cy, factor) {
+  const before = toWorld(cx, cy);
+  cam.scale *= factor; clampCam();
+  const after = toWorld(cx, cy);
+  cam.x += before.x - after.x; cam.y += before.y - after.y; clampCam();
+}
+
+// ---- input ------------------------------------------------------------------------------------
+let selected = 1, paused = false, rain = true;
+const taps = [];
+const seed = (x, y, sp, r = 7) => taps.push({ x, y: N - y, r, sp });   // texture rows run bottom-up
+const pointers = new Map();
+let moved = 0, downAt = 0, pinchDist = 0;
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) { moved = 0; downAt = performance.now(); } else moved = 1e9;
+  pinchDist = 0;
+});
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (pointers.size === 1) {
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (moved > 8) { cam.x -= dx * dpr / cam.scale; cam.y -= dy * dpr / cam.scale; clampCam(); }
+  } else if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    cam.x -= dx * dpr / cam.scale / 2; cam.y -= dy * dpr / cam.scale / 2;
+    if (pinchDist) zoomAt(mx, my, dist / pinchDist);
+    pinchDist = dist; clampCam();
+  }
+});
+const up = e => {
+  if (!pointers.delete(e.pointerId)) return;
+  pinchDist = 0;
+  if (e.type === 'pointerup' && pointers.size === 0 && moved <= 8 && performance.now() - downAt < 400) {
+    const w = toWorld(e.clientX, e.clientY);
+    seed(w.x, w.y, selected);
+    document.getElementById('hint').style.opacity = 0;
+  }
+};
+canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+
+const cssColor = h => 'rgb(' + [0, .33, .67].map(d => Math.round(255 * (.5 + .5 * Math.cos(6.28318 * (h + d))))).join(',') + ')';
+const spButtons = [...document.querySelectorAll('.sp')];
+spButtons.forEach(b => {
+  const sp = +b.dataset.sp;
+  b.querySelector('.dot').style.color = cssColor(SPECIES[sp].hue);
+  b.onclick = () => { selected = sp; spButtons.forEach(x => x.classList.toggle('on', x === b)); };
+});
+spButtons[0].classList.add('on');
+const rainBtn = document.getElementById('rain'), pauseBtn = document.getElementById('pause');
+rainBtn.classList.toggle('on', rain);
+rainBtn.onclick = () => { rain = !rain; rainBtn.classList.toggle('on', rain); };
+pauseBtn.onclick = () => { paused = !paused; pauseBtn.textContent = paused ? '▶' : '❚❚'; };
+document.getElementById('reset').onclick = () => {
+  for (const t of state) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+  gen = 0; colorize(true); colorize(true);
+};
+
+// ---- loop -------------------------------------------------------------------------------------
+const STEP_MS = 1000 / (+params.get('sps') || 10);
+let last = performance.now(), acc = 0, rainAcc = 0;
+const genEl = document.getElementById('gen'), zoomEl = document.getElementById('zoom');
+function frame(now) {
+  const dt = Math.min(now - last, 250); last = now;
+  let painted = false;
+  while (taps.length) { simPass(false, taps.shift()); painted = true; }
+  if (!paused) {
+    acc += dt; rainAcc += dt;
+    if (rain && rainAcc > 2500) {
+      rainAcc = 0;
+      const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * RADIUS * 0.95;
+      seed(N / 2 + Math.cos(a) * r, N / 2 + Math.sin(a) * r, 1 + Math.floor(Math.random() * 3), 4 + Math.random() * 5);
+    }
+    let steps = 0;
+    while (acc >= STEP_MS && steps < 3) { simPass(true, null); colorize(true); acc -= STEP_MS; steps++; painted = false; }
+    if (acc > STEP_MS) acc = STEP_MS;
+  }
+  if (painted) colorize(false);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(view.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, colors[ccur].tex);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, colors[1 - ccur].tex);
+  gl.uniform1i(view.u.uCur, 0); gl.uniform1i(view.u.uPrev, 1);
+  gl.uniform1f(view.u.uMix, paused ? 1 : Math.min(1, acc / STEP_MS));
+  gl.uniform1f(view.u.uScale, cam.scale); gl.uniform1f(view.u.uSize, N); gl.uniform1f(view.u.uRadius, RADIUS);
+  gl.uniform2f(view.u.uCenter, cam.x, N - cam.y); gl.uniform2f(view.u.uRes, W, H);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  genEl.textContent = 'gen ' + gen.toLocaleString();
+  zoomEl.textContent = (cam.scale / dpr).toFixed(1) + '×';
+  requestAnimationFrame(frame);
+}
+
+// A few starter colonies so the dish is alive on first load.
+for (let i = 0; i < 6; i++) {
+  const a = i / 6 * 6.283 + 0.4;
+  seed(N / 2 + Math.cos(a) * 22, N / 2 + Math.sin(a) * 30, 1 + (i % 3), 6);
+}
+window.__life = { cam, seed, clampCam, get gen() { return gen; } };
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
