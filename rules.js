@@ -9,7 +9,8 @@
 //   sproutMax  a seed only spreads into cells touching at most this many sprouts (low = thin branches, 8 = solid)
 //   cost     Joules per tap
 //   living   counts towards how crowded the dish is;  wild: the balance simulator scatters it
-//   earn     { by: 'cell' | 'age' | 'birth', rate }  Joules per second per cell / fully aged cell / birth per generation
+//   ageP     chance a cell's age ticks up each generation (age runs 0-255; 1/7 = about three minutes to full age)
+//   earn     { by: 'cell' | 'youth' | 'birth', rate }  Joules per second per cell / per young cell, falling to `floor` of that at full age / per birth per generation
 (function (root) {
   const ALL = '012345678';
   const PARTICLES = [
@@ -18,8 +19,8 @@
       density: 0.5, sproutMax: 2, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .06 },
       blurb: 'Settles into small gardens. Feeds Spark, drinks Dew, thrives on Ash.', earns: 'for every living cell' },
     { id: 'coral', name: 'Coral', tier: 1, birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .2,
-      density: 0.8, sproutMax: 8, cost: 40, unlock: 400, living: true, wild: true, earn: { by: 'age', rate: .004 },
-      blurb: 'Slow, solid growth. Burns when Spark touches it, leaving Ash.', earns: 'more the older each cell gets' },
+      density: 0.8, sproutMax: 8, cost: 40, unlock: 400, living: true, wild: true, ageP: 1 / 7, earn: { by: 'youth', rate: .005, floor: .2 },
+      blurb: 'Slow, solid growth that pales to blue with age. Burns when Spark touches it, leaving Ash.', earns: 'most when young, fading to a fifth over about three minutes; burn old growth to make room for new' },
     { id: 'spark', name: 'Spark', tier: 1, birth: '2', survive: '345', states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: 0.5, sproutMax: 2, cost: 150, unlock: 4000, living: true, wild: true, earn: { by: 'birth', rate: .03 },
       blurb: 'Restless fire. Breeds beside Moss, burns Coral, dies in Dew.', earns: 'for every new cell born' },
@@ -58,7 +59,7 @@
   const table = {
     n, MAX,
     birth: PARTICLES.map(p => p ? mask(p.birth) : 0), survive: PARTICLES.map(p => p ? mask(p.survive) : 0),
-    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0),
+    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
     sproutP: PARTICLES.map(p => p ? p.density : 0), sproutMax: PARTICLES.map(p => p ? p.sproutMax : 0),
     feedBy: new Array(n).fill(0), feedOwn: new Array(n).fill(0), feedAt: new Array(n).fill(0), feedP: new Array(n).fill(0),
     take: Array.from({ length: n }, () => new Array(n).fill(null)),   // take[victim][attacker] = { at, p, into, alt, altShare }

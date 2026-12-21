@@ -53,7 +53,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=3"></script>
+<script src="rules.js?v=4"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -82,7 +82,7 @@ const int M = 16;
 uniform sampler2D uState, uRule;
 uniform int uSize, uFrame, uDoStep, uNum, uBrushOn;
 uniform int uBirth[M], uSurvive[M], uStates[M], uFeedBy[M], uFeedOwn[M], uFeedAt[M], uSproutMax[M];
-uniform float uBirthP[M], uFade[M], uFeedP[M], uSproutP[M];
+uniform float uBirthP[M], uFade[M], uFeedP[M], uSproutP[M], uAgeP[M];
 uniform vec4 uBrush;      // x, y, radius, particle
 uniform float uDecay, uRadius;
 out vec4 o;
@@ -124,7 +124,7 @@ void main(){
         }
       }
       if (!taken) {
-        if (((uSurvive[sp] >> c[sp]) & 1) == 1 && rnd(p, uFrame + 211) >= uFade[sp]) age = min(age + 1, 255);
+        if (((uSurvive[sp] >> c[sp]) & 1) == 1 && rnd(p, uFrame + 211) >= uFade[sp]) { if (age == 0 || rnd(p, uFrame + 613) < uAgeP[sp]) age = min(age + 1, 255); }   // slow agers tick only some generations
         else { age = 0; if (uStates[sp] > 2) stage = 1; else sp = 0; }
       }
     } else if (sp > 0) {
@@ -305,7 +305,7 @@ const pad = (arr, Type) => { const a = new Type(T.MAX); a.set(arr); return a; };
 gl.useProgram(sim.p);
 gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uDecay, 0.93); gl.uniform1i(sim.u.uNum, NUM); gl.uniform1i(sim.u.uState, 0); gl.uniform1i(sim.u.uRule, 1);
 for (const [u, k] of [['uBirth', 'birth'], ['uSurvive', 'survive'], ['uStates', 'states'], ['uFeedBy', 'feedBy'], ['uFeedOwn', 'feedOwn'], ['uFeedAt', 'feedAt'], ['uSproutMax', 'sproutMax']]) gl.uniform1iv(sim.u[u], pad(T[k], Int32Array));
-for (const [u, k] of [['uBirthP', 'birthP'], ['uFade', 'fade'], ['uFeedP', 'feedP'], ['uSproutP', 'sproutP']]) gl.uniform1fv(sim.u[u], pad(T[k], Float32Array));
+for (const [u, k] of [['uBirthP', 'birthP'], ['uFade', 'fade'], ['uFeedP', 'feedP'], ['uSproutP', 'sproutP'], ['uAgeP', 'ageP']]) gl.uniform1fv(sim.u[u], pad(T[k], Float32Array));
 const ruleData = new Uint8Array(T.MAX * T.MAX * 4);
 T.take.forEach((row, v) => row.forEach((t, a) => { if (t) ruleData.set([t.at, t.into, Math.round(t.p * 255), t.alt | (t.altShare << 5)], (v * T.MAX + a) * 4); }));
 const ruleTex = gl.createTexture();
@@ -462,7 +462,7 @@ function fmt(n) {
 }
 function updateIncome() {
   const c = census();
-  const parts = SPECIES.map((s, i) => !s || !s.earn || !eco.unlocked[i] ? 0 : s.earn.rate * (s.earn.by === 'cell' ? c[i].n : s.earn.by === 'age' ? c[i].age / 255 : c[i].births));
+  const parts = SPECIES.map((s, i) => !s || !s.earn || !eco.unlocked[i] ? 0 : s.earn.rate * (s.earn.by === 'cell' ? c[i].n : s.earn.by === 'youth' ? c[i].n * s.earn.floor + (1 - s.earn.floor) * (c[i].n - c[i].age / 255) : c[i].births));
   const sum = parts.reduce((a, b) => a + b, 0), sq = parts.reduce((a, b) => a + b * b, 0);
   // Harmony: x1 when one particle type earns everything, rising by half for each extra type earning an equal share.
   eco.harmony = sum > 0 ? 1 + 0.5 * (sum * sum / sq - 1) : 1;
@@ -537,7 +537,6 @@ function save() {
   gl.readPixels(x0, x0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, cells);
   idbSet('save', { v: 2, n: N, t: Date.now(), gen, units: eco.units, unlocked: eco.unlocked, lv: eco.lv, rate: eco.rate, radius: RADIUS, selected, x0, size, cells }).catch(() => {});
 }
-const OFFLINE_CAP_S = 8 * 3600;
 async function load() {
   let d = null;
   try { d = await idbGet('save'); } catch (e) {}
@@ -553,8 +552,6 @@ async function load() {
     gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, d.x0, d.x0, d.size, d.size, gl.RGBA, gl.UNSIGNED_BYTE, d.cells);
   }
-  const away = Math.min(OFFLINE_CAP_S, (Date.now() - d.t) / 1000), gain = eco.rate * away;
-  if (away > 60 && gain >= 1) { eco.units += gain; toast('While you were away: +' + fmt(gain) + ' Joules', 6000); }
   return true;
 }
 addEventListener('visibilitychange', () => { if (document.hidden) save(); });
