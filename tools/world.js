@@ -10,6 +10,7 @@ class World {
     this.sp = new Uint8Array(len); this.st = new Uint8Array(len); this.age = new Uint8Array(len);
     this.sp2 = new Uint8Array(len); this.st2 = new Uint8Array(len); this.age2 = new Uint8Array(len);
     this.c = new Int32Array(this.n); this.gen = 0;
+    this.ev = new Float64Array(RULES.EVENTS.length);      // synergy events since the caller last cleared it
     this.setRadius(radius);
   }
   rnd() { let x = this.rs; x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; this.rs = x; return x / 4294967296; }
@@ -55,26 +56,27 @@ class World {
         for (let k = 1; k < n; k++) {
           if (!c[k] || k === s) continue;
           const t = T.take[s][k];
-          if (!t || c[k] < t.at || this.rnd() >= t.p) continue;
-          const into = t.altShare && this.rnd() * 8 < t.altShare ? t.alt : t.into;
+          if (!t || c[k] < t.at || a < t.minAge || this.rnd() >= t.p) continue;
+          const useAlt = t.altShare && this.rnd() * 8 < t.altShare, into = useAlt ? t.alt : t.into;
+          if (into) this.ev[useAlt ? t.evAlt : t.ev]++;
           a = 0;
           if (into) s = into; else if (T.states[s] > 2) g = 1; else s = 0;
           taken = true; break;
         }
         if (!taken) {
-          if (((T.survive[s] >> c[s]) & 1) && this.rnd() >= T.fade[s]) { if (a === 0 || this.rnd() < T.ageP[s]) a = Math.min(a + 1, 255); }
+          if ((((T.survive[s] >> c[s]) & 1) || (T.sustainBy[s] && c[T.sustainBy[s]] >= T.sustainAt[s])) && this.rnd() >= T.fade[s]) { if (a === 0 || this.rnd() < T.ageP[s]) a = Math.min(a + 1, 255); }
           else { a = 0; if (T.states[s] > 2) g = 1; else s = 0; }
         }
       } else if (s) { g++; if (g >= T.states[s] - 1) { s = 0; g = 0; } }
       else {
-        let best = 0, bc = 0;
+        let best = 0, bc = 0, bestFed = false;
         for (let k = 1; k < n; k++) {
           if (!c[k]) continue;
-          let ok = ((T.birth[k] >> c[k]) & 1) && this.rnd() < T.birthP[k];
-          if (!ok && T.feedBy[k]) ok = c[k] === T.feedOwn[k] && c[T.feedBy[k]] >= T.feedAt[k] && this.rnd() < T.feedP[k];
-          if (ok && (c[k] > bc || (c[k] === bc && this.rnd() > .5))) { best = k; bc = c[k]; }
+          let ok = ((T.birth[k] >> c[k]) & 1) && this.rnd() < T.birthP[k], fed = false;
+          if (!ok && T.feedBy[k]) ok = fed = c[k] === T.feedOwn[k] && c[T.feedBy[k]] >= T.feedAt[k] && this.rnd() < T.feedP[k];
+          if (ok && (c[k] > bc || (c[k] === bc && this.rnd() > .5))) { best = k; bc = c[k]; bestFed = fed; }
         }
-        if (best) { s = best; g = 0; a = 0; }
+        if (best) { s = best; g = 0; a = 0; if (bestFed) this.ev[T.feedEv[best]]++; }
       }
       if (s) { sp2[i] = s; st2[i] = g; age2[i] = a; }
     }
