@@ -59,8 +59,8 @@
 const params = new URLSearchParams(location.search);
 const N = [512, 1024, 2048].includes(+params.get('n')) ? +params.get('n') : 1024;   // world is N x N cells
 const MAX_RADIUS = N / 2 - 4;
-const START_RADIUS = 40, CROWDED = 0.15;                                            // dish grows while more than 15% of it is alive
-let RADIUS = START_RADIUS;
+const RADII = [40]; while (RADII[RADII.length - 1] < MAX_RADIUS) RADII.push(Math.min(MAX_RADIUS, Math.round(RADII[RADII.length - 1] * 1.3)));
+let RADIUS = RADII[0];                                                              // circular dish; bought bigger in the Shop
 
 // Particle rules live in rules.js (shared with tools/balance.js).
 const { PARTICLES: SPECIES, table: T } = RULES;
@@ -445,9 +445,10 @@ document.getElementById('shopBtn').onclick = () => { shopEl.classList.toggle('op
 
 // ---- economy ----------------------------------------------------------------------------------
 // What each particle earns is set in rules.js.
-const eco = { units: 30, unlocked: SPECIES.map((s, i) => i === 1), lv: { yield: 0, seed: 0 }, rate: 0, parts: SPECIES.map(() => 0), harmony: 1, crowd: 0 };
+const eco = { units: 30, unlocked: SPECIES.map((s, i) => i === 1), lv: { dish: 0, yield: 0, seed: 0 }, rate: 0, parts: SPECIES.map(() => 0), harmony: 1, crowd: 0 };
 const EARNERS = SPECIES.filter(s => s && s.earn).length;
 const UPGRADES = [
+  { id: 'dish',  name: 'Bigger dish',   max: RADII.length - 1, cost: l => 500 * Math.pow(3.5, l),  desc: l => 'Room to grow: ' + RADII[l] * 2 + ' → ' + RADII[Math.min(l + 1, RADII.length - 1)] * 2 + ' cells wide' },
   { id: 'yield', name: 'Richer energy', max: 60,               cost: l => 80 * Math.pow(2.1, l),  desc: l => 'All particles earn ×' + yieldMult(l).toFixed(2) + ' → ×' + yieldMult(l + 1).toFixed(2) },
   { id: 'seed',  name: 'Bigger seeds',  max: 7,                cost: l => 60 * Math.pow(3, l),    desc: l => 'Each planted seed branches further: ' + (4 + l) + (l < 7 ? ' → ' + (5 + l) : '') + ' steps' },
 ];
@@ -470,17 +471,17 @@ function updateIncome() {
   eco.rate += (eco.parts.reduce((a, b) => a + b, 0) - eco.rate) * 0.35;
   eco.census = c;
   eco.crowd = SPECIES.reduce((a, s, i) => a + (s && s.living ? c[i].n : 0), 0) / (Math.PI * RADIUS * RADIUS);
-  if (eco.crowd > CROWDED && RADIUS < MAX_RADIUS) {           // crowded: the dish slowly widens
-    const fitted = cam.scale <= minScale() * 1.02;
-    RADIUS = Math.min(MAX_RADIUS, RADIUS + 0.1);
-    if (fitted) cam.scale = 0;                                // keep the whole dish in view if it was
-    clampCam();
-  }
 }
 function buy(u) {
   const l = eco.lv[u.id], cost = u.cost(l);
   if (l >= u.max || eco.units < cost) return;
   eco.units -= cost; eco.lv[u.id]++;
+  if (u.id === 'dish') {
+    const fitted = cam.scale <= minScale() * 1.02;
+    RADIUS = RADII[eco.lv.dish];
+    if (fitted) cam.scale = 0;                                  // keep the whole dish in view if it was
+    clampCam();
+  }
   save(); renderShop();
 }
 let armed = null;
@@ -495,7 +496,7 @@ function renderShop() {                 // full rebuild: only on open and after 
     `<span>${s.blurb} Earns ${s.earns}. Costs ${fmt(s.cost)} a tap.</span></div><span data-earn="${sp}"></span></div>`).join('');
   shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Particles · harmony ×<span data-f="harmony"></span></h3>${earn}` +
     `<div class="note">Harmony rewards balance: the more evenly your particle types earn, the higher the bonus (up to ×${(1 + 0.5 * (EARNERS - 1)).toFixed(1)}).</div>` +
-    `<h3>Dish</h3><div class="note">The dish widens by itself while more than ${CROWDED * 100}% of it is alive. Now: <span data-f="crowd"></span>%.</div>` +
+    `<h3>Dish</h3><div class="note">The dish is <span data-f="crowd"></span>% full. Buy Bigger dish above when it gets crowded.</div>` +
     `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Joules and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
     `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including Joules and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
     `<div class="note">Progress saves on this device. On iPhone, use Share → Add to Home Screen and play from there, or Safari may erase the save after a week away.</div>`;
@@ -546,7 +547,8 @@ async function load() {
   }
   eco.units = d.units; eco.unlocked = SPECIES.map((s, i) => i === 1 || (!!s && !!d.unlocked[i])); Object.assign(eco.lv, d.lv); eco.rate = d.rate || 0;
   delete eco.lv.rain; selected = d.selected === ERASER || eco.unlocked[d.selected] ? d.selected : 1; gen = d.gen || 0;
-  delete eco.lv.dish; RADIUS = Math.min(MAX_RADIUS, d.radius || START_RADIUS);
+  if (d.lv.dish == null) eco.lv.dish = Math.max(0, RADII.findIndex(r => r >= Math.min(MAX_RADIUS, d.radius || 0)));   // saves from when the dish grew by itself: round up, never shrink
+  eco.lv.dish = Math.min(eco.lv.dish, RADII.length - 1); RADIUS = RADII[eco.lv.dish];
   if (d.n === N && d.cells) {
     gl.bindTexture(gl.TEXTURE_2D, state[cur].tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, d.x0, d.x0, d.size, d.size, gl.RGBA, gl.UNSIGNED_BYTE, d.cells);
