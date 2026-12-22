@@ -53,7 +53,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=17"></script>
+<script src="rules.js?v=19"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -74,7 +74,8 @@ const VERT = `#version 300 es
 void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
 
 // State texel: R = particle id, G = age, A = particle that left the trail | stage << 5.
-// B = trail strength for empty and dying cells; for living cells it holds the synergy that created them this generation (0 = none).
+// B = trail strength for empty and dying cells; for living cells the low 7 bits hold the synergy that created them this
+// generation (0 = none) and the top bit says the cell is being boosted by a neighbour (shown as a shimmer).
 // Stage 0 = alive, 1-6 = dying, 7 = sprout: a freshly planted seed, still branching out, with G = generations left.
 // uRule texel (attacker, victim): R = neighbours needed, G = what the victim turns into (0 = dies), B = chance, A = alt | altShare << 5.
 // uRule texel (16 + attacker, victim): R = youngest age the victim can be, G = synergy id for that change, B = synergy id for the alt outcome.
@@ -84,8 +85,9 @@ const int M = 16;
 uniform sampler2D uState, uRule;
 uniform int uSize, uFrame, uDoStep, uNum, uBrushOn;
 uniform ivec4 uLife[M];   // birth mask, survive mask, states, how crowded a seedling may get
-uniform ivec4 uFeed[M];   // helper particle, own neighbours needed, helper neighbours needed, synergy id
-uniform ivec4 uMisc[M];   // what a faded cell leaves behind, age from which it counts as a mature helper, particle that makes it age faster
+uniform ivec4 uFeed[M];   // helper particle, own neighbours needed (negative = at least), helper neighbours needed, synergy id
+uniform ivec4 uMisc[M];   // what a faded cell leaves behind, age from which it counts as a mature helper, particle that makes it age faster, particle that keeps it alive
+uniform ivec4 uMore[M];   // synergy id paid when the feed helper is itself boosted, how many cells away a booster reaches
 uniform vec4 uProb[M];    // birth chance, fade chance, feed chance, seedling spread chance
 uniform float uAgeP[M];   // age steps per generation
 uniform vec4 uBrush;      // x, y, radius or seed energy, particle
@@ -103,13 +105,14 @@ void main(){
   if (uDoStep == 1) {
     bool wasAlive = sp > 0 && (stage == 0 || stage == 7);
     int ev = 0;
-    int c[M], cc[M];                                                  // neighbours per particle: all living, and mature only
-    for (int k = 0; k < M; k++) { c[k] = 0; cc[k] = 0; }
+    bool boosted = false;                                             // ageing faster this generation because of a neighbour (Moss beside Dew)
+    int c[M], cc[M], cb[M];                                           // neighbours per particle: all living, mature only, mature and boosted
+    for (int k = 0; k < M; k++) { c[k] = 0; cc[k] = 0; cb[k] = 0; }
     int se = 0, ssp = 0, sn = 0;                                      // strongest sprout next door: generations left, particle, how many
     for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
       if (dx == 0 && dy == 0) continue;
       ivec4 n = ivec4(texelFetch(uState, (p + ivec2(dx, dy)) & (uSize - 1), 0) * 255. + .5);
-      if (n.r > 0 && n.r < M && (n.a >> 5) == 0) { c[n.r]++; if (n.g >= uMisc[n.r].y) cc[n.r]++; }   // fully alive neighbours only
+      if (n.r > 0 && n.r < M && (n.a >> 5) == 0) { c[n.r]++; if (n.g >= uMisc[n.r].y) { cc[n.r]++; if ((n.b & 128) != 0) cb[n.r]++; } }   // fully alive neighbours only
       if (n.r > 0 && n.r < M && (n.a >> 5) == 7) { if (n.g > se) { se = n.g; ssp = n.r; sn = 1; } else if (n.g == se && n.r == ssp) sn++; }
     }
     if (stage != 7 && se >= 2 && sn <= uLife[ssp].w && rnd(p, uFrame + 500) < uProb[ssp].w) {
@@ -133,13 +136,21 @@ void main(){
         }
       }
       if (!taken) {
-        if (((uLife[sp].y >> c[sp]) & 1) == 0) { age = 0; if (uLife[sp].z > 2) stage = 1; else sp = 0; }
+        if (((uLife[sp].y >> c[sp]) & 1) == 0 && !(uMisc[sp].w > 0 && c[uMisc[sp].w] > 0)) { age = 0; if (uLife[sp].z > 2) stage = 1; else sp = 0; }   // dies by its own rule unless a sustaining neighbour holds it
         else if (rnd(p, uFrame + 211) < uProb[sp].y) {                // fades: leaves something behind, or dies
           age = 0;
           if (uMisc[sp].x > 0) sp = uMisc[sp].x; else if (uLife[sp].z > 2) stage = 1; else sp = 0;
         } else {
           float ap = uAgeP[sp], r = rnd(p, uFrame + 613);
-          age = min(255, age + (ap > 1. ? 1 + (r < ap - 1. ? 1 : 0) : ((age == 0 || r < ap) ? 1 : 0)) + ((uMisc[sp].z > 0 && c[uMisc[sp].z] > 0) ? 1 : 0));   // a booster next door adds a step
+          boosted = uMisc[sp].z > 0 && c[uMisc[sp].z] > 0;            // a booster nearby adds a step
+          if (!boosted && uMisc[sp].z > 0 && uMore[sp].y > 1) {       // look one ring further out
+            for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+              if (abs(dx) < 2 && abs(dy) < 2) continue;
+              ivec4 n = ivec4(texelFetch(uState, (p + ivec2(dx, dy)) & (uSize - 1), 0) * 255. + .5);
+              if (n.r == uMisc[sp].z && (n.a >> 5) == 0) boosted = true;
+            }
+          }
+          age = min(255, age + (ap > 1. ? 1 + (r < ap - 1. ? 1 : 0) : ((age == 0 || r < ap) ? 1 : 0)) + (boosted ? 1 : 0));
         }
       }
     } else if (sp > 0) {
@@ -152,12 +163,15 @@ void main(){
         if (c[k] == 0) continue;
         bool ok = ((uLife[k].x >> c[k]) & 1) == 1 && rnd(p, uFrame + 300 + k) < uProb[k].x;
         int e = 0;
-        if (!ok && uFeed[k].x > 0) { ok = c[k] == uFeed[k].y && cc[uFeed[k].x] >= uFeed[k].z && rnd(p, uFrame + 400 + k) < uProb[k].z; if (ok) e = uFeed[k].w; }
+        if (!ok && uFeed[k].x > 0) {
+          ok = (uFeed[k].y < 0 ? c[k] >= -uFeed[k].y : c[k] == uFeed[k].y) && cc[uFeed[k].x] >= uFeed[k].z && rnd(p, uFrame + 400 + k) < uProb[k].z;
+          if (ok) e = (cb[uFeed[k].x] > 0 && uMore[k].x > 0) ? uMore[k].x : uFeed[k].w;   // a boosted helper pays its own synergy
+        }
         if (ok && (c[k] > bc || (c[k] == bc && rnd(p, uFrame + k) > .5))) { best = k; bc = c[k]; bestEv = e; }
       }
       if (best > 0) { sp = best; stage = 0; age = 0; ev = bestEv; }
     }
-    if (sp > 0 && (stage == 0 || stage == 7)) { trail = ev; tsp = sp; }
+    if (sp > 0 && (stage == 0 || stage == 7)) { trail = ev | (boosted ? 128 : 0); tsp = sp; }
     else trail = wasAlive ? 255 : int(float(trail) * uDecay);
   }
   if (uBrushOn == 1) {                                              // plant: one sprout cell, uBrush.z = generations it branches for
@@ -178,6 +192,7 @@ const int M = 16;
 uniform sampler2D uState;
 uniform float uHue[M], uSat[M], uVal[M], uAgeShift[M], uTime;
 uniform vec2 uWhite[M];   // ages between which a cell bleaches to white (0, 0 = never)
+uniform float uHalo[M];   // 1 for particles that get a halo; written to alpha so its blurred mips give the halo's shape
 uniform int uStates[M];
 out vec4 o;
 vec3 pal(float t){ return .5 + .5 * cos(6.28318 * (t + vec3(0., .33, .67))); }
@@ -197,6 +212,10 @@ void main(){
       col = tint(sp, age / 255. * uAgeShift[sp] + wave);
       col = mix(col, vec3(uVal[sp]), age < 2. ? .55 : .0);       // newborn flash
     }
+    if ((s.b & 128) != 0) {                                      // boosted by a neighbour: a pulsing pale-teal shimmer
+      float pulse = .5 + .5 * sin(uTime * 7. + float(p.x * 3 + p.y * 5));
+      col = mix(col, vec3(.6, 1., .95), .3 + .45 * pulse);
+    }
   } else if (sp > 0 && stage == 7) {
     col = mix(tint(sp, wave), vec3(1.), .45);                    // sprouts glow pale while they branch
   } else if (sp > 0) {
@@ -206,7 +225,7 @@ void main(){
     float tr = float(s.b) / 255.;
     col = tint(tsp, .2 + wave) * tr * tr * .38;
   }
-  o = vec4(col, 1.);
+  o = vec4(col, (sp > 0 && stage == 0) ? uHalo[sp] : 0.);
 }`;
 
 // Census, two particles per pass: each output texel sums one block of the world.
@@ -239,7 +258,7 @@ void main(){
   uint n[8] = uint[8](0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
   for (int y = 0; y < uBlock; y++) for (int x = 0; x < uBlock; x++) {
     ivec4 s = ivec4(texelFetch(uState, b + ivec2(x, y), 0) * 255. + .5);
-    int e = s.b - uBase;
+    int e = (s.b & 127) - uBase;
     if (s.r > 0 && (s.a >> 5) == 0 && e >= 0 && e < 8) n[e]++;
   }
   o = uvec4(n[0] | (n[1] << 16), n[2] | (n[3] << 16), n[4] | (n[5] << 16), n[6] | (n[7] << 16));
@@ -272,7 +291,10 @@ void main(){
   float inside = smoothstep(uRadius + 1., uRadius - 1., r);
   vec3 bg = mix(vec3(.012, .008, .03), vec3(.03, .02, .07), inside);
   bg += vec3(.25, .18, .5) * exp(-abs(r - uRadius) * uScale * .12) * .5;   // dish rim
-  col = bg + col + glow;
+  // Halo: the blurred Dew mask, reaching about as far as Dew boosts Moss, with a brighter rim
+  float hl = max(lod, 1.7), hm = mix(textureLod(uPrev, uv, hl).a, textureLod(uCur, uv, hl).a, uMix);
+  vec3 halo = vec3(.12, .62, .58) * (smoothstep(.012, .09, hm) * .2 + smoothstep(.012, .035, hm) * (1. - smoothstep(.035, .1, hm)) * .3);
+  col = bg + col + glow + halo * inside;
   col = 1. - exp(-col * 1.9);
   o = vec4(pow(col, vec3(.9)), 1.);
 }`;
@@ -365,7 +387,8 @@ gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uDecay, 0.93); gl.uniform1i(sim
 const pack = (Type, cols) => { const a = new Type(T.MAX * 4); cols.forEach((col, j) => (col || []).forEach((v, i) => a[i * 4 + j] = v)); return a; };
 gl.uniform4iv(sim.u.uLife, pack(Int32Array, [T.birth, T.survive, T.states, T.sproutMax]));
 gl.uniform4iv(sim.u.uFeed, pack(Int32Array, [T.feedBy, T.feedOwn, T.feedAt, T.feedEv]));
-gl.uniform4iv(sim.u.uMisc, pack(Int32Array, [T.decayInto, T.mature, T.boostBy]));
+gl.uniform4iv(sim.u.uMisc, pack(Int32Array, [T.decayInto, T.mature, T.boostBy, T.sustainBy]));
+gl.uniform4iv(sim.u.uMore, pack(Int32Array, [T.feedEvBoost, T.boostRadius]));
 gl.uniform4fv(sim.u.uProb, pack(Float32Array, [T.birthP, T.fade, T.feedP, T.sproutP]));
 gl.uniform1fv(sim.u.uAgeP, pad(T.ageP, Float32Array));
 const ruleData = new Uint8Array(2 * T.MAX * T.MAX * 4);
@@ -379,6 +402,7 @@ gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 2 * T.MAX, T.MAX, 0, gl.RGBA, gl.UNSIG
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 gl.useProgram(color.p);
 gl.uniform1iv(color.u.uStates, pad(T.states, Int32Array));
+gl.uniform1fv(color.u.uHalo, pad(SPECIES.map(s => s && s.halo ? 1 : 0), Float32Array));
 gl.uniform2fv(color.u.uWhite, new Float32Array(T.MAX * 2).map((_, i) => { const sp = SPECIES[i >> 1]; return sp ? ((i & 1) ? sp.whiteTo : sp.whiteFrom) || 0 : 0; }));
 for (const [u, k] of [['uHue', 'hue'], ['uSat', 'sat'], ['uVal', 'val'], ['uAgeShift', 'ageShift']]) gl.uniform1fv(color.u[u], pad(SPECIES.map(s => s ? s[k] : 0), Float32Array));
 

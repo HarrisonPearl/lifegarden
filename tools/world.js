@@ -9,7 +9,8 @@ class World {
     const len = size * size;
     this.sp = new Uint8Array(len); this.st = new Uint8Array(len); this.age = new Uint8Array(len);
     this.sp2 = new Uint8Array(len); this.st2 = new Uint8Array(len); this.age2 = new Uint8Array(len);
-    this.c = new Int32Array(this.n); this.cc = new Int32Array(this.n); this.gen = 0;   // neighbours per particle: all living, and mature only
+    this.bo = new Uint8Array(len); this.bo2 = new Uint8Array(len);      // 1 = boosted by a neighbour this generation
+    this.c = new Int32Array(this.n); this.cc = new Int32Array(this.n); this.cb = new Int32Array(this.n); this.gen = 0;   // neighbours per particle: all living, and mature only
     this.ev = new Float64Array(RULES.EVENTS.length);      // synergy events since the caller last cleared it
     this.setRadius(radius);
   }
@@ -33,22 +34,23 @@ class World {
       if ((x - cx) ** 2 + (y - cy) ** 2 < r * r && this.inDish(x, y) && this.rnd() < PARTICLES[k].density) { const i = y * this.N + x; this.sp[i] = k; this.st[i] = 0; this.age[i] = 0; }
   }
   step() {
-    const { N, n, sp, st, age, sp2, st2, age2, c, cc } = this;
-    sp2.fill(0); st2.fill(0); age2.fill(0);
+    const { N, n, sp, st, age, sp2, st2, age2, c, cc, cb, bo, bo2 } = this;
+    sp2.fill(0); st2.fill(0); age2.fill(0); bo2.fill(0);
     const off = [-N - 1, -N, -N + 1, -1, 1, N - 1, N, N + 1];
     for (const [y, x0, x1] of this.spans) for (let x = x0, i = y * N + x0; x <= x1; x++, i++) {
       let any = 0, se = 0, ssp = 0, sn = 0;
       for (let q = 0; q < 8; q++) {
         const j = i + off[q], s = sp[j];
         if (!s) continue;
-        if (!any) { c.fill(0); cc.fill(0); any = 1; }
+        if (!any) { c.fill(0); cc.fill(0); cb.fill(0); any = 1; }
         const g = st[j];
-        if (g === 0) { c[s]++; if (age[j] >= T.mature[s]) cc[s]++; }
+        if (g === 0) { c[s]++; if (age[j] >= T.mature[s]) { cc[s]++; if (bo[j]) cb[s]++; } }
         else if (g === 7) { const e = age[j]; if (e > se) { se = e; ssp = s; sn = 1; } else if (e === se && s === ssp) sn++; }
       }
       let s = sp[i], g = st[i], a = age[i];
       if (!s && !any) continue;
-      if (!any) { c.fill(0); cc.fill(0); }
+      if (!any) { c.fill(0); cc.fill(0); cb.fill(0); }
+      let boosted = 0;
       if (g !== 7 && se >= 2 && sn <= T.sproutMax[ssp] && this.rnd() < T.sproutP[ssp]) { s = ssp; g = 7; a = se - 1; }
       else if (g === 7) { if (a <= 1) { g = 0; a = 0; } else a--; }
       else if (s && g === 0) {
@@ -64,9 +66,9 @@ class World {
           taken = true; break;
         }
         if (!taken) {
-          if (!((T.survive[s] >> c[s]) & 1)) { a = 0; if (T.states[s] > 2) g = 1; else s = 0; }
+          if (!((T.survive[s] >> c[s]) & 1) && !(T.sustainBy[s] && c[T.sustainBy[s]])) { a = 0; if (T.states[s] > 2) g = 1; else s = 0; }
           else if (this.rnd() < T.fade[s]) { a = 0; if (T.decayInto[s]) s = T.decayInto[s]; else if (T.states[s] > 2) g = 1; else s = 0; }
-          else { const ap = T.ageP[s]; a = Math.min(255, a + (ap > 1 ? 1 + (this.rnd() < ap - 1 ? 1 : 0) : (a === 0 || this.rnd() < ap ? 1 : 0)) + (T.boostBy[s] && c[T.boostBy[s]] ? 1 : 0)); }
+          else { const ap = T.ageP[s]; a = Math.min(255, a + (ap > 1 ? 1 + (this.rnd() < ap - 1 ? 1 : 0) : (a === 0 || this.rnd() < ap ? 1 : 0))); boosted = T.boostBy[s] && (c[T.boostBy[s]] || (T.boostRadius[s] > 1 && this.near(i, T.boostBy[s]))) ? 1 : 0; a = Math.min(255, a + boosted); }
         }
       } else if (s) { g++; if (g >= T.states[s] - 1) { s = 0; g = 0; } }
       else {
@@ -74,15 +76,23 @@ class World {
         for (let k = 1; k < n; k++) {
           if (!c[k]) continue;
           let ok = ((T.birth[k] >> c[k]) & 1) && this.rnd() < T.birthP[k], fed = false;
-          if (!ok && T.feedBy[k]) ok = fed = c[k] === T.feedOwn[k] && cc[T.feedBy[k]] >= T.feedAt[k] && this.rnd() < T.feedP[k];
+          if (!ok && T.feedBy[k]) { const own = T.feedOwn[k]; ok = fed = (own < 0 ? c[k] >= -own : c[k] === own) && cc[T.feedBy[k]] >= T.feedAt[k] && this.rnd() < T.feedP[k]; }
           if (ok && (c[k] > bc || (c[k] === bc && this.rnd() > .5))) { best = k; bc = c[k]; bestFed = fed; }
         }
-        if (best) { s = best; g = 0; a = 0; if (bestFed) this.ev[T.feedEv[best]]++; }
+        if (best) { s = best; g = 0; a = 0; if (bestFed) this.ev[cb[T.feedBy[best]] && T.feedEvBoost[best] ? T.feedEvBoost[best] : T.feedEv[best]]++; }
       }
-      if (s) { sp2[i] = s; st2[i] = g; age2[i] = a; }
+      if (s) { sp2[i] = s; st2[i] = g; age2[i] = a; bo2[i] = boosted && g === 0 ? 1 : 0; }
     }
-    this.sp = sp2; this.sp2 = sp; this.st = st2; this.st2 = st; this.age = age2; this.age2 = age;
+    this.sp = sp2; this.sp2 = sp; this.st = st2; this.st2 = st; this.age = age2; this.age2 = age; this.bo = bo2; this.bo2 = bo;
     this.gen++;
+  }
+  near(i, k) {                                   // is a living cell of particle k exactly two cells away? (the ring around the 3x3 neighbourhood)
+    const { N, sp, st } = this;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      if (dx > -2 && dx < 2 && dy > -2 && dy < 2) continue;
+      const j = i + dy * N + dx; if (sp[j] === k && st[j] === 0) return true;
+    }
+    return false;
   }
   census() {
     const out = PARTICLES.map(() => ({ n: 0, births: 0, age: 0 })), { N, sp, st, age } = this;
