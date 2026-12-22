@@ -53,7 +53,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=16"></script>
+<script src="rules.js?v=17"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -85,7 +85,7 @@ uniform sampler2D uState, uRule;
 uniform int uSize, uFrame, uDoStep, uNum, uBrushOn;
 uniform ivec4 uLife[M];   // birth mask, survive mask, states, how crowded a seedling may get
 uniform ivec4 uFeed[M];   // helper particle, own neighbours needed, helper neighbours needed, synergy id
-uniform ivec4 uMisc[M];   // what a faded cell leaves behind, age from which it counts as a mature helper
+uniform ivec4 uMisc[M];   // what a faded cell leaves behind, age from which it counts as a mature helper, particle that makes it age faster
 uniform vec4 uProb[M];    // birth chance, fade chance, feed chance, seedling spread chance
 uniform float uAgeP[M];   // age steps per generation
 uniform vec4 uBrush;      // x, y, radius or seed energy, particle
@@ -139,7 +139,7 @@ void main(){
           if (uMisc[sp].x > 0) sp = uMisc[sp].x; else if (uLife[sp].z > 2) stage = 1; else sp = 0;
         } else {
           float ap = uAgeP[sp], r = rnd(p, uFrame + 613);
-          age = min(255, age + (ap > 1. ? 1 + (r < ap - 1. ? 1 : 0) : ((age == 0 || r < ap) ? 1 : 0)));
+          age = min(255, age + (ap > 1. ? 1 + (r < ap - 1. ? 1 : 0) : ((age == 0 || r < ap) ? 1 : 0)) + ((uMisc[sp].z > 0 && c[uMisc[sp].z] > 0) ? 1 : 0));   // a booster next door adds a step
         }
       }
     } else if (sp > 0) {
@@ -365,7 +365,7 @@ gl.uniform1i(sim.u.uSize, N); gl.uniform1f(sim.u.uDecay, 0.93); gl.uniform1i(sim
 const pack = (Type, cols) => { const a = new Type(T.MAX * 4); cols.forEach((col, j) => (col || []).forEach((v, i) => a[i * 4 + j] = v)); return a; };
 gl.uniform4iv(sim.u.uLife, pack(Int32Array, [T.birth, T.survive, T.states, T.sproutMax]));
 gl.uniform4iv(sim.u.uFeed, pack(Int32Array, [T.feedBy, T.feedOwn, T.feedAt, T.feedEv]));
-gl.uniform4iv(sim.u.uMisc, pack(Int32Array, [T.decayInto, T.mature]));
+gl.uniform4iv(sim.u.uMisc, pack(Int32Array, [T.decayInto, T.mature, T.boostBy]));
 gl.uniform4fv(sim.u.uProb, pack(Float32Array, [T.birthP, T.fade, T.feedP, T.sproutP]));
 gl.uniform1fv(sim.u.uAgeP, pad(T.ageP, Float32Array));
 const ruleData = new Uint8Array(2 * T.MAX * T.MAX * 4);
@@ -561,7 +561,7 @@ function renderShop() {                 // full rebuild: only on open and after 
   const syn = EVENTS.map((e, id) => !e ? '' : `<div class="row"><span class="dot" style="color:${cssColor(e.a)}"></span><span class="dot" style="color:${cssColor(e.b)};margin-left:-14px"></span>` +
     `<div class="txt"><b>${e.name}</b><span>${SPECIES[e.a].name} + ${SPECIES[e.b].name}</span></div><span data-syn="${id}"></span></div>`).join('');
   shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Synergies</h3>${syn}<div class="note">Most of your Joules come from particles acting on each other. Each new particle opens a new synergy.</div><h3>Particles · harmony ×<span data-f="harmony"></span></h3>${earn}` +
-    `<div class="note">Harmony grows the longer you keep more than one particle type alive in the dish at once. Two together: <span data-f="h2"></span>. Three together: <span data-f="h3"></span>. If one dies out, its clock resets and Harmony drops back. Planting anything resets both clocks: Harmony rewards a dish that keeps itself going. An even mix makes the bonus worth more: right now ×<span data-f="even"></span>.</div>` +
+    `<div class="note">Harmony grows the longer you keep more than one particle type alive in the dish at once. ${ECON.harmonyTiers.map((tier, k) => tier ? `${['', '', 'Two', 'Three', 'Four', 'Five'][k]} together: <span data-f="h${k}"></span>. ` : '').join('')}If one dies out, its clock resets and Harmony drops back. Planting anything resets both clocks: Harmony rewards a dish that keeps itself going. An even mix makes the bonus worth more: right now ×<span data-f="even"></span>.</div>` +
     `<h3>Dish</h3><div class="note">The dish is <span data-f="crowd"></span>% full. Buy Bigger dish above when it gets crowded.</div>` +
     `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Joules and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
     `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including Joules and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
@@ -575,7 +575,7 @@ function updateShop() {                 // live numbers, changed in place so but
   shopEl.querySelectorAll('[data-syn]').forEach(e => { const ev = EVENTS[+e.dataset.syn]; e.textContent = eco.unlocked[ev.a] && eco.unlocked[ev.b] ? '+' + eco.syn[+e.dataset.syn].toFixed(1) + ' /s' : '🔒'; });
   shopEl.querySelector('[data-f="harmony"]').textContent = eco.harmony.toFixed(2);
   shopEl.querySelector('[data-f="even"]').textContent = (0.5 + (eco.census ? ECON.evenness(eco.census) : 0)).toFixed(2);
-  for (const k of [2, 3]) { const t = eco.harmonyT[k], tier = ECON.harmonyTiers[k], bonus = Math.min(tier.cap, tier.perMinute * t / 60); shopEl.querySelector(`[data-f="h${k}"]`).textContent = t ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')} (+${bonus.toFixed(2)}${bonus >= tier.cap ? ', full' : ''})` : 'not yet'; }
+  for (let k = 2; k < ECON.harmonyTiers.length; k++) { const t = eco.harmonyT[k], tier = ECON.harmonyTiers[k], bonus = Math.min(tier.cap, tier.perMinute * t / 60); shopEl.querySelector(`[data-f="h${k}"]`).textContent = t ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')} (+${bonus.toFixed(2)}${bonus >= tier.cap ? ', full' : ''})` : 'not yet'; }
   shopEl.querySelector('[data-f="crowd"]').textContent = (eco.crowd * 100).toFixed(1);
 }
 shopEl.addEventListener('click', e => {

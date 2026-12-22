@@ -7,6 +7,7 @@
 //   fade     chance per generation that a living cell dies on its own;  decayInto: what it leaves behind when it does
 //   whiteFrom, whiteTo   ages between which the cell bleaches to white (its hue shift finishes at whiteFrom)
 //   mature   age from which the cell counts as a helper in FEEDS (Moss: charged)
+//   boostBy  a neighbour of this particle makes the cell age one extra step per generation (Dew charges Moss faster)
 //   ageP     how fast a cell ages, in age steps per generation (age runs 0-255; 1.25 = about 20 seconds to full age)
 //   density, sproutMax   how a tapped seed branches: chance to spread into each neighbour, and how crowded it may get
 //   cost     Joules per tap;  unlock: Joules to unlock
@@ -18,7 +19,7 @@
   const CHARGED = 200;                              // age (0-255) at which Moss is charged: about 40 seconds after it grew or last fired
   const PARTICLES = [
     null,
-    { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3, mature: CHARGED, ageP: .5,
+    { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3, mature: CHARGED, ageP: .5, boostBy: 'dew',
       density: .5, sproutMax: 2, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .06 },
       blurb: 'Settles into small gardens and slowly charges up (green to yellow). A Spark makes charged Moss throw off more Sparks. Planted on dead Coral, it clears the wood.', earns: 'for every living cell' },
     { id: 'coral', name: 'Coral', birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .25, whiteFrom: 130, whiteTo: 210,
@@ -27,6 +28,9 @@
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
+    { id: 'dew', name: 'Dew', birth: '', survive: ALL, states: 2, hue: .52, sat: .85, val: 1, ageShift: 0,
+      density: .9, sproutMax: 8, cost: 80, unlock: 250000, living: true, wild: false, earn: null,
+      blurb: 'A still puddle. Puts out any Spark that touches it, drying up a little each time. Fire cannot cross it, and Moss beside it charges three times as fast.', earns: 'each time it puts out a Spark' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
@@ -38,6 +42,8 @@
     // Bot-tested: at .012 a burst can outlast the recharge and never fizzle.
     { victim: 'moss',  by: 'spark', at: 1, p: .025, minAge: CHARGED, into: 'moss' },
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
+    { victim: 'spark', by: 'dew',   at: 1, p: 1, into: null },                                               // Dew puts out any Spark touching it
+    { victim: 'dew',   by: 'spark', at: 1, p: 1, into: 'dew', alt: null, altShare: 1, name: 'Quenching', pay: 300 },  // and pays well for it; one time in eight that Dew cell dries up
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
@@ -49,19 +55,20 @@
   ];
 
   const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
-  const idOf = name => name == null ? 0 : PARTICLES.findIndex(p => p && p.id === name);
+  const idOf = name => name == null ? 0 : Math.max(0, PARTICLES.findIndex(p => p && p.id === name));
   const MAX = 16;                                   // particle slots the engine supports (state keeps 5 bits for trails)
   const n = PARTICLES.length;
   const table = {
     n, MAX,
     birth: PARTICLES.map(p => p ? mask(p.birth) : 0), survive: PARTICLES.map(p => p ? mask(p.survive) : 0),
-    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], mature: PARTICLES.map(p => p ? (p.mature || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
+    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], boostBy: [], mature: PARTICLES.map(p => p ? (p.mature || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
     sproutP: PARTICLES.map(p => p ? p.density : 0), sproutMax: PARTICLES.map(p => p ? p.sproutMax : 0),
     feedBy: new Array(n).fill(0), feedOwn: new Array(n).fill(0), feedAt: new Array(n).fill(0), feedP: new Array(n).fill(0),
     feedEv: new Array(n).fill(0),
     take: Array.from({ length: n }, () => new Array(n).fill(null)),   // take[victim][attacker] = { at, p, into, alt, altShare, minAge, ev, evAlt }
   };
   table.decayInto = PARTICLES.map(p => p ? idOf(p.decayInto) : 0);
+  table.boostBy = PARTICLES.map(p => p ? idOf(p.boostBy) : 0);
   // Synergies: every paying interaction gets an event id the simulation tags new cells with, so they can be counted.
   const EVENTS = [null];
   const addEvent = (name, a, b, pay) => { if (!pay) return 0; const at = EVENTS.findIndex(e => e && e.name === name); return at > 0 ? at : EVENTS.push({ name, a, b, pay }) - 1; };
@@ -91,7 +98,7 @@
     // The whole bonus is then scaled by how evenly the types share the dish: x0.5 when one type has almost all the
     // cells, up to x1.5 when they are perfectly even.
     // Three together is hard to hold (the bots rarely manage a minute), so it builds fifteen times faster and caps higher.
-    harmonyTiers: [null, null, { perMinute: .2, cap: 1 }, { perMinute: 3, cap: 6 }],      // index = types present together
+    harmonyTiers: [null, null, { perMinute: .2, cap: 1 }, { perMinute: 3, cap: 6 }, { perMinute: 5, cap: 10 }],   // index = types present together
     harmonyTimes: () => ECON.harmonyTiers.map(() => 0),
     harmonyStep(times, census, seconds) {             // advance the clocks by `seconds` of play; returns the multiplier
       const present = PARTICLES.filter((p, i) => p && !p.hidden && census[i].n > 0).length;

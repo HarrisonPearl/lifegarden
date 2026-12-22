@@ -66,7 +66,7 @@ class World {
         if (!taken) {
           if (!((T.survive[s] >> c[s]) & 1)) { a = 0; if (T.states[s] > 2) g = 1; else s = 0; }
           else if (this.rnd() < T.fade[s]) { a = 0; if (T.decayInto[s]) s = T.decayInto[s]; else if (T.states[s] > 2) g = 1; else s = 0; }
-          else { const ap = T.ageP[s]; a = Math.min(255, a + (ap > 1 ? 1 + (this.rnd() < ap - 1 ? 1 : 0) : (a === 0 || this.rnd() < ap ? 1 : 0))); }
+          else { const ap = T.ageP[s]; a = Math.min(255, a + (ap > 1 ? 1 + (this.rnd() < ap - 1 ? 1 : 0) : (a === 0 || this.rnd() < ap ? 1 : 0)) + (T.boostBy[s] && c[T.boostBy[s]] ? 1 : 0)); }
         }
       } else if (s) { g++; if (g >= T.states[s] - 1) { s = 0; g = 0; } }
       else {
