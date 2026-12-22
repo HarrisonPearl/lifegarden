@@ -3,6 +3,7 @@
 //   node tools/playtest.js ladder [minutes=10] [dishLevel=2] [games=3]   income each particle set can sustain on a fixed dish, no upgrades
 //   add  name.field=value  (e.g. coral.earn.rate=0.01, take.ash.moss.at=1) to try numbers without editing rules.js
 //   node tools/playtest.js burst [dishLevel=1] [seed]            Moss and Spark alone: one Spark dropped on a charged Moss map
+//   node tools/playtest.js sustain [dishLevel=1] [games=5]       all three particles set up, then hands off: how long do they last?
 //   node tools/playtest.js run <bot> [minutes=60] [seed]        a full game: unlocks, upgrades, dish growth
 //   bots: player (plays the three phases: Moss, then Coral cleared with Moss, then keeps a fire lit with Spark),
 //         casual (a random tap every five seconds), mossonly (never unlocks anything: the baseline)
@@ -34,6 +35,7 @@ class Game {
     let cost = PARTICLES[k].cost;
     if (this.J < cost) { if (k === 1 && this.rate < 0.05) cost = 0; else return false; }
     this.J -= cost; this.spent.taps += cost; this.taps[k]++;
+    this.harmonyT.fill(0);                          // seeding resets Harmony
     return this.world.plant(x, y, k, ECON.seedEnergy(this.lv.seed));
   }
   unlock(k) {
@@ -164,6 +166,29 @@ function burst(dishLevel, seed) {
     if (line.length) console.log(line.join('\n'));
   }
 }
+// Can a dish with all three particles keep itself going with no seeding? Sets one up by script, then goes hands off
+// and reports how long all three stay alive and what Harmony reaches.
+function sustain(dishLevel, games) {
+  const M = idOf('moss'), C = idOf('coral'), S = idOf('spark');
+  console.log(`Sustain test, dish level ${dishLevel}: Moss map, then Coral, then Sparks; hands off from then on (up to 10 minutes).`);
+  for (let seed = 1; seed <= games; seed++) {
+    const g = new Game({ size: 256, dishLevel, joules: 1e9, unlockUpTo: 3, upgrades: false, seed }), w = g.world;
+    const tap = (k, cell) => { const at = cell || w.randomSpot(); g.plant(k, at[0], at[1]); };
+    for (let t = 0; t < 100; t++) { if (t < 60 && t % 2 === 0) tap(M); g.second(); }
+    for (let t = 0; t < 30; t++) { if (t < 3) tap(C); g.second(); }
+    for (let i = 0; i < 3; i++) tap(S, w.randomCell(C) || w.randomCell(M));
+    let all3 = 0, two = 0, peak = 1, first = '';
+    for (let t = 1; t <= 600; t++) {
+      g.second(); const c = g.census, present = [M, C, S].filter(k => c[k].n > 0).length;
+      if (present === 3 && all3 === t - 1) all3 = t;
+      if (present >= 2 && two === t - 1) two = t;
+      if (!first && present < 3) first = [M, C, S].filter(k => !c[k].n).map(k => PARTICLES[k].name).join('+') + ' died out';
+      peak = Math.max(peak, g.inc.harmony);
+    }
+    const c = g.census;
+    console.log(`  game ${seed}: all three lasted ${String(all3).padStart(3)} s (${first || 'never broke'}), two or more lasted ${String(two).padStart(3)} s, peak Harmony ×${peak.toFixed(2)}, at the end: moss ${c[M].n} coral ${c[C].n} spark ${c[S].n}`);
+  }
+}
 if (require.main === module) {
   // overrides for trying numbers without editing rules.js, e.g.  coral.earn.rate=0.01  spark.cost=60
   for (const kv of process.argv.slice(2).filter(x => x.includes('='))) {
@@ -177,6 +202,7 @@ if (require.main === module) {
   }
   const [mode, a, b, c] = process.argv.slice(2).filter(x => !x.includes('='));
   if (mode === 'ladder') ladder(+a || 10, b === undefined ? 2 : +b, +c || 3);
+  else if (mode === 'sustain') sustain(a === undefined ? 1 : +a, +b || 5);
   else if (mode === 'burst') burst(a === undefined ? 1 : +a, +b || 1);
   else if (mode === 'flow') flow(a === undefined ? 1 : +a, +b || 1);
   else if (mode === 'run' && BOTS[a]) run(a, +b || 60, +c || 1);

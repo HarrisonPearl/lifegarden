@@ -53,7 +53,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=14"></script>
+<script src="rules.js?v=15"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -447,25 +447,25 @@ function plant(x, y) {                    // a tap: costs Joules, plants one par
     else return toast('Not enough Joules: ' + s.name + ' costs ' + fmt(cost) + ' a tap.');
   }
   eco.units -= cost;
+  eco.harmonyT.fill(0); eco.harmony = 1;                        // seeding resets Harmony: it rewards a dish that sustains itself
   seed(x, y, selected);
 }
-const pointers = new Map();
-let moved = 0, downAt = 0, pinchDist = 0;
+const pointers = new Map();         // every finger is tracked on its own, so several can tap at once
+let pinchDist = 0;
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pointers.size === 1) { moved = 0; downAt = performance.now(); } else moved = 1e9;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, downAt: performance.now() });
   pinchDist = 0;
 });
 canvas.addEventListener('pointermove', e => {
   const p = pointers.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
-  p.x = e.clientX; p.y = e.clientY;
+  p.x = e.clientX; p.y = e.clientY; p.moved += Math.abs(dx) + Math.abs(dy);
   if (pointers.size === 1) {
-    moved += Math.abs(dx) + Math.abs(dy);
-    if (moved > 8) { cam.x -= dx * dpr / cam.scale; cam.y -= dy * dpr / cam.scale; clampCam(); }
+    if (p.moved > 8) { cam.x -= dx * dpr / cam.scale; cam.y -= dy * dpr / cam.scale; clampCam(); }
   } else if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
+    if (a.moved <= 8 && b.moved <= 8) return;                  // two still fingers are two taps, not a pinch
     const dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     cam.x -= dx * dpr / cam.scale / 2; cam.y -= dy * dpr / cam.scale / 2;
     if (pinchDist) zoomAt(mx, my, dist / pinchDist);
@@ -473,9 +473,10 @@ canvas.addEventListener('pointermove', e => {
   }
 });
 const up = e => {
-  if (!pointers.delete(e.pointerId)) return;
+  const p = pointers.get(e.pointerId); if (!p) return;
+  pointers.delete(e.pointerId);
   pinchDist = 0;
-  if (e.type === 'pointerup' && pointers.size === 0 && moved <= 8 && performance.now() - downAt < 400) {
+  if (e.type === 'pointerup' && p.moved <= 8 && performance.now() - p.downAt < 400) {   // a quick, still touch is a tap, whatever the other fingers are doing
     const w = toWorld(e.clientX, e.clientY);
     plant(w.x, w.y);
     document.getElementById('hint').style.opacity = 0;
@@ -560,7 +561,7 @@ function renderShop() {                 // full rebuild: only on open and after 
   const syn = EVENTS.map((e, id) => !e ? '' : `<div class="row"><span class="dot" style="color:${cssColor(e.a)}"></span><span class="dot" style="color:${cssColor(e.b)};margin-left:-14px"></span>` +
     `<div class="txt"><b>${e.name}</b><span>${SPECIES[e.a].name} + ${SPECIES[e.b].name}</span></div><span data-syn="${id}"></span></div>`).join('');
   shopEl.innerHTML = `<h3>Upgrades</h3>${rows}<h3>Synergies</h3>${syn}<div class="note">Most of your Joules come from particles acting on each other. Each new particle opens a new synergy.</div><h3>Particles · harmony ×<span data-f="harmony"></span></h3>${earn}` +
-    `<div class="note">Harmony grows the longer you keep more than one particle type alive in the dish at once. Two together: <span data-f="h2"></span>. Three together: <span data-f="h3"></span>. If one dies out, its clock resets and Harmony drops back. An even mix makes the bonus worth more: right now ×<span data-f="even"></span>.</div>` +
+    `<div class="note">Harmony grows the longer you keep more than one particle type alive in the dish at once. Two together: <span data-f="h2"></span>. Three together: <span data-f="h3"></span>. If one dies out, its clock resets and Harmony drops back. Planting anything resets both clocks: Harmony rewards a dish that keeps itself going. An even mix makes the bonus worth more: right now ×<span data-f="even"></span>.</div>` +
     `<h3>Dish</h3><div class="note">The dish is <span data-f="crowd"></span>% full. Buy Bigger dish above when it gets crowded.</div>` +
     `<div class="row"><div class="txt"><b>Clear dish</b><span>Removes every cell. Joules and upgrades stay.</span></div><button data-act="clear">${armed === 'clear' ? 'Tap again' : 'Clear'}</button></div>` +
     `<div class="row"><div class="txt"><b>Start over</b><span>Erases everything, including Joules and upgrades.</span></div><button data-act="wipe">${armed === 'wipe' ? 'Tap again' : 'Erase'}</button></div>` +
