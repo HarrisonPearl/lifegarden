@@ -4,7 +4,6 @@
 //   add  name.field=value  (e.g. coral.earn.rate=0.01, take.ash.moss.at=1) to try numbers without editing rules.js
 //   node tools/playtest.js burst [dishLevel=1] [seed]            Moss and Spark alone: one Spark dropped on a charged Moss map
 //   node tools/playtest.js sustain [dishLevel=1] [games=5]       all three particles set up, then hands off: how long do they last?
-//   node tools/playtest.js dew [dishLevel=1] [games=3] [secondsBetweenSparks]           Dew: the Moss burst with and without puddles, and a Coral dish split by a Dew cross
 //   node tools/playtest.js run <bot> [minutes=60] [seed]        a full game: unlocks, upgrades, dish growth
 //   bots: player (plays the three phases: Moss, then Coral cleared with Moss, then keeps a fire lit with Spark),
 //         casual (a random tap every five seconds), mossonly (never unlocks anything: the baseline)
@@ -190,47 +189,6 @@ function sustain(dishLevel, games) {
     console.log(`  game ${seed}: all three lasted ${String(all3).padStart(3)} s (${first || 'never broke'}), two or more lasted ${String(two).padStart(3)} s, peak Harmony ×${peak.toFixed(2)}, at the end: moss ${c[M].n} coral ${c[C].n} spark ${c[S].n}`);
   }
 }
-// Dew tests. A: the Moss-and-Spark burst with and without Dew puddles among the Moss. B: a Coral dish split into
-// quarters by a cross of Dew, lit in one quarter, then hands off.
-function dewTest(dishLevel, games, every = 70, partB = true) {
-  const M = idOf('moss'), C = idOf('coral'), S = idOf('spark'), D = idOf('dew'), Q = EVENTS.findIndex(e => e && e.name === 'Quenching'), K = EVENTS.findIndex(e => e && e.name === 'Kindling');
-  const setup = seed => { const g = new Game({ size: 256, dishLevel, joules: 1e9, unlockUpTo: 4, upgrades: false, seed }); return g; };
-  const tap = (g, k, cell) => { const at = cell || g.world.randomSpot(); return g.plant(k, at[0], at[1]); };
-  console.log(`A. Burst: Moss map, one Spark tap every ${every} s, six taps. Dish level ${dishLevel}.`);
-  for (const dewTaps of [0, 10, 25]) {
-    const syn = EVENTS.map(() => 0); let mossPeak = 0;
-    let earned = 0, quench = 0, kindle = 0, dewLeft = 0, dewStart = 0, mossEnd = 0, duds = 0, n = 0;
-    for (let seed = 1; seed <= games; seed++) {
-      const g = setup(seed), w = g.world;
-      for (let t = 0; t < 150; t++) { if (t < 110 && t % 2 === 0) tap(g, M); g.second(); }
-      for (let i = 0; i < dewTaps; i++) { const m = w.randomCell(M); tap(g, D, m && [m[0] + (w.rnd() * 2 - 1) * 7, m[1] + (w.rnd() * 2 - 1) * 7]); }
-      for (let t = 0; t < 45; t++) g.second();
-      const base = g.inc.total / g.inc.harmony; dewStart += g.census[D].n;
-      for (let round = 0; round < 6; round++) {
-        tap(g, S, w.randomCell(M)); let e = 0;
-        for (let t = 0; t < every; t++) { g.second(); e += g.inc.total / g.inc.harmony - base; quench += w.ev[Q] * EVENTS[Q].pay / 10; kindle += w.ev[K] * EVENTS[K].pay / 10; EVENTS.forEach((ev, id) => { if (ev) syn[id] += w.ev[id] * ev.pay / 10; }); mossPeak = Math.max(mossPeak, g.census[M].n); }
-        earned += e; n++; if (e < 100) duds++;
-      }
-      dewLeft += g.census[D].n; mossEnd += g.census[M].n;
-    }
-    console.log(`  ${String(dewTaps).padStart(2)} Dew taps: ${(earned / n / every * 60).toFixed(0).padStart(5)} J a minute; average burst ${(earned / n).toFixed(0).padStart(5)} J before Harmony (${EVENTS.map((ev, id) => ev && syn[id] ? `${ev.name} ${(syn[id] / n).toFixed(0)}` : '').filter(Boolean).join(', ')}), duds ${duds}/${n}, Dew cells ${(dewStart / games).toFixed(0)} -> ${(dewLeft / games).toFixed(0)}, Moss at end ${(mossEnd / games).toFixed(0)} (peak ${mossPeak})`);
-  }
-  if (!partB) return;
-  console.log(`B. Firebreak: Coral dish, then lit in one spot and left alone for 10 minutes.`);
-  for (const cross of [false, true]) {
-    for (let seed = 1; seed <= games; seed++) {
-      const g = setup(seed), w = g.world, h = w.N / 2;
-      for (let t = 0; t < 90; t++) { if (t < 4) tap(g, C); g.second(); }
-      if (cross) for (let d = -w.R; d <= w.R; d++) for (let th = -1; th <= 0; th++) for (const [x, y] of [[h + d, h + th], [h + th, h + d]]) if (w.inDish(x | 0, y | 0)) { const i = (y | 0) * w.N + (x | 0); w.sp[i] = D; w.st[i] = 0; w.age[i] = 0; }
-      for (let t = 0; t < 10; t++) g.second();
-      const coralBefore = g.census[C].n;
-      for (let i = 0; i < 2; i++) { const cell = w.randomCell(C); tap(g, S, cell); }
-      let minCoral = coralBefore, sparkLast = 0, both = 0;
-      for (let t = 1; t <= 600; t++) { g.second(); minCoral = Math.min(minCoral, g.census[C].n); if (g.census[S].n) sparkLast = t; if (g.census[S].n && g.census[C].n) both = t; }
-      console.log(`  ${cross ? 'Dew cross' : 'no Dew   '} game ${seed}: Coral ${coralBefore} -> lowest ${minCoral} -> ${g.census[C].n} at the end; Sparks lasted ${sparkLast} s; Dew left ${g.census[D].n}`);
-    }
-  }
-}
 if (require.main === module) {
   // overrides for trying numbers without editing rules.js, e.g.  coral.earn.rate=0.01  spark.cost=60
   for (const kv of process.argv.slice(2).filter(x => x.includes('='))) {
@@ -244,7 +202,6 @@ if (require.main === module) {
   }
   const [mode, a, b, c] = process.argv.slice(2).filter(x => !x.includes('='));
   if (mode === 'ladder') ladder(+a || 10, b === undefined ? 2 : +b, +c || 3);
-  else if (mode === 'dew') dewTest(a === undefined ? 1 : +a, +b || 3, +c || 70, !c);
   else if (mode === 'sustain') sustain(a === undefined ? 1 : +a, +b || 5);
   else if (mode === 'burst') burst(a === undefined ? 1 : +a, +b || 1);
   else if (mode === 'flow') flow(a === undefined ? 1 : +a, +b || 1);
