@@ -59,15 +59,15 @@ function shop(g) {                                  // every bot shops the same 
   if (ECON.upgrades.yield.cost(g.lv.yield) < g.rate * 60) g.upgrade('yield');      // pays for itself within five minutes
   if (ECON.upgrades.seed.cost(g.lv.seed) < g.rate * 30) g.upgrade('seed');
 }
-const M_ = idOf('moss'), C_ = idOf('coral'), S_ = idOf('spark'), E_ = idOf('ember');
+const M_ = idOf('moss'), C_ = idOf('coral'), S_ = idOf('spark');
 const BOTS = {
   player(g) {                                       // plays the three phases as designed
     shop(g);
     const w = g.world, c = g.census, area = Math.PI * w.R ** 2, tap = (k, at) => { at = at || w.randomSpot(); return g.plant(k, at[0], at[1]); };
     if (!g.unlocked[C_]) { if (g.sec % 2 === 0) tap(M_); return; }                 // phase 1: Moss
-    if (c[C_].n + c[E_].n < 0.3 * area) { if (g.sec % 2 === 0) tap(C_); return; }  // get Coral established
-    if (g.unlocked[S_]) {                                                          // phase 3: keep a fire lit
-      if (c[E_].n === 0 && g.sec % 5 === 0) tap(S_, w.randomCell(C_, 200) || undefined);
+    if (c[C_].n < 0.3 * area) { if (g.sec % 2 === 0) tap(C_); return; }           // get Coral established, or reseed it after a burn
+    if (g.unlocked[S_]) {                                                          // phase 3: burn Coral once it has died
+      if (g.sec % 5 === 0) { const dead = w.randomCell(C_, 200); if (dead) tap(S_, dead); }
       return;
     }
     if (g.sec % 3 === 0) { const dead = w.randomCell(C_, 200); if (dead) tap(M_, dead); }   // phase 2: clear dead Coral with Moss
@@ -119,7 +119,7 @@ function run(botName, minutes, seed) {
   console.log(`\nEarned ${fmt(g.earned)}, spent ${fmt(g.spent.taps)} on taps and ${fmt(g.spent.shop)} in the shop. Taps: ` + PARTICLES.map((p, i) => p && g.taps[i] ? `${p.id} ${g.taps[i]}` : '').filter(Boolean).join(', '));
 }
 // The early game as designed, played by script on a small dish with free unlocks and no upgrades:
-//   Moss -> Coral boom and bust -> Moss clears the dead Coral -> Spark, then hands off to see if the burn cycle keeps itself going.
+//   Moss -> Coral boom and bust -> Moss clears the dead Coral -> Spark burns dead Coral and the player reseeds it.
 function flow(dishLevel, seed) {
   const g = new Game({ size: 256, dishLevel, joules: 1e9, unlockUpTo: 1, upgrades: false, seed }), w = g.world;
   const M = idOf('moss'), C = idOf('coral'), S = idOf('spark');
@@ -128,7 +128,7 @@ function flow(dishLevel, seed) {
     [0,   'MOSS: a Moss tap every 2 s',                                     t => { if (t % 2 === 0) tap(M); }],
     [120, 'CORAL: six Coral taps, then hands off',                          t => { if (t === 120) g.unlocked[C] = true; if (t < 126) tap(C); }],
     [300, 'CLEARING: a Moss tap on dead Coral every 3 s',                   t => { if (t % 3 === 0) tap(M, w.randomCell(C, 200)); }],
-    [480, 'SPARK: four Spark taps on dead Coral and four Moss, then hands off', t => { if (t === 480) g.unlocked[S] = true; if (t < 484) { tap(S, w.randomCell(C, 200)); tap(M); } }],
+    [480, 'SPARK: a Spark tap on dead Coral every 5 s, and a Coral tap every 2 s whenever Coral covers under a third of the dish', t => { g.unlocked[S] = true; const area = Math.PI * w.R ** 2; if (g.census[C].n < area * .3) { if (t % 2 === 0) tap(C); } else if (t % 5 === 0) { const dead = w.randomCell(C, 200); if (dead) tap(S, dead); } }],
     [1500, 'end', () => {}],
   ];
   console.log(`Flow test, dish ${w.R * 2} wide. Income is Joules per second before tap costs.\n`);
@@ -138,7 +138,7 @@ function flow(dishLevel, seed) {
     phases[phase][2](t); g.second(); sum += g.inc.total; cnt++;
     if ((t + 1) % (t < 480 ? 60 : 60) === 0) {
       const c = g.census, avgAge = c[C].n ? c[C].age / c[C].n : 0;
-      console.log(`${String(t + 1).padStart(4)} s  income ${(sum / cnt).toFixed(0).padStart(5)}  cells: moss ${String(c[M].n).padStart(4)} coral ${String(c[C].n).padStart(5)} (avg age ${avgAge.toFixed(0).padStart(3)}) spark ${String(c[S].n).padStart(4)} burning ${String(c[idOf('ember')].n).padStart(4)}   from: ` +
+      console.log(`${String(t + 1).padStart(4)} s  income ${(sum / cnt).toFixed(0).padStart(5)}  cells: moss ${String(c[M].n).padStart(4)} coral ${String(c[C].n).padStart(5)} (avg age ${avgAge.toFixed(0).padStart(3)}) spark ${String(c[S].n).padStart(4)}   from: ` +
         PARTICLES.map((p, i) => p && g.inc.parts[i] >= 0.5 ? `${p.id} ${g.inc.parts[i].toFixed(0)}` : '').concat(EVENTS.map((e, i) => e && g.inc.syn[i] >= 0.5 ? `${e.name} ${g.inc.syn[i].toFixed(0)}` : '')).filter(Boolean).join(', '));
       sum = 0; cnt = 0;
     }

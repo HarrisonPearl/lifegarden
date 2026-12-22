@@ -24,21 +24,16 @@
       blurb: 'Solid growth that pays richly while new. It turns from pink to blue, then white when it dies, about 20 seconds on.', earns: 'a lot when new, almost nothing once it has turned white' },
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
-      blurb: 'Restless fire. Burns Coral so it keeps renewing, and breeds beside Moss.', earns: 'each time it burns Coral' },
-    // Not planted by the player: this is Coral on fire. It smoulders for a few seconds, then leaves fresh Coral behind.
-    { id: 'ember', name: 'Ember', hidden: true, birth: '', survive: ALL, fade: .03, decayInto: 'coral', states: 2, hue: .9, sat: 1, val: 1, ageShift: .05,
-      density: 1, sproutMax: 8, cost: 0, unlock: 0, living: true, wild: false, earn: null, blurb: '', earns: '' },
+      blurb: 'Restless fire. Burns through any Coral it touches and breeds beside Moss. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
-  const BLUE = 130;                                 // age from which Coral has turned blue: fire can take it
   // A living `victim` cell (at least `minAge` old) touched by at least `at` cells of `by` changes with probability `p`
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
   const TAKES = [
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
-    { victim: 'coral', by: 'spark', at: 1, p: .6,  minAge: BLUE, into: 'ember', name: 'Wildfire', pay: 3 },  // a Spark sets ageing Coral alight
-    { victim: 'coral', by: 'ember', at: 1, p: .2,  minAge: BLUE, into: 'ember', name: 'Wildfire', pay: 3 },  // and the fire runs through blue and white Coral; only pink growth will not burn
+    { victim: 'coral', by: 'spark', at: 1, p: .7, into: 'spark', name: 'Wildfire', pay: 3 },                 // any Spark touching Coral burns it, whatever its age
   ];
 
   // An empty cell with exactly `own` neighbours of `who` and at least `at` of `helper` gives birth to `who`.
