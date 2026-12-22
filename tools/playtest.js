@@ -17,14 +17,14 @@ class Game {
     this.world = new World(size, this.radii[dishLevel], seed);
     this.J = joules; this.unlocked = PARTICLES.map((p, i) => i >= 1 && i <= unlockUpTo);
     this.allowUpgrades = upgrades; this.maxUnlock = maxUnlock;
-    this.rate = 0; this.sec = 0; this.inc = { parts: PARTICLES.map(() => 0), syn: EVENTS.map(() => 0), harmony: 1, total: 0 }; this.census = this.world.census(); this.crowd = 0;
+    this.rate = 0; this.sec = 0; this.harmonyT = ECON.harmonyTimes(); this.inc = { parts: PARTICLES.map(() => 0), syn: EVENTS.map(() => 0), harmony: 1, total: 0 }; this.census = this.world.census(); this.crowd = 0;
     this.spent = { taps: 0, shop: 0 }; this.earned = 0; this.taps = PARTICLES.map(() => 0); this.milestones = [];
   }
   second() {                                        // one second of play: 10 generations, then income as the game computes it
     this.world.ev.fill(0);
     for (let i = 0; i < 10; i++) this.world.step();
     const c = this.census = this.world.census();
-    this.inc = ECON.income(c, Array.from(this.world.ev, v => v / 10), this.unlocked, this.lv.yield);
+    this.inc = ECON.income(c, Array.from(this.world.ev, v => v / 10), this.unlocked, this.lv.yield, ECON.harmonyStep(this.harmonyT, c, 1));
     this.rate += (this.inc.total - this.rate) * 0.35;
     this.J += this.rate; this.earned += this.rate; this.sec++;
     this.crowd = PARTICLES.reduce((a, p, i) => a + (p && p.living ? c[i].n : 0), 0) / (Math.PI * this.world.R ** 2);

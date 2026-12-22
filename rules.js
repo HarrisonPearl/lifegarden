@@ -85,17 +85,38 @@
     },
     yieldMult: l => Math.pow(1.2, l),
     seedEnergy: l => 4 + l,                           // generations a planted seed branches for
+    // Harmony: a bonus for keeping several particle types alive in the dish at once. times[k] is how many seconds
+    // k or more types have been present without a break. Each tier adds its own bonus, growing by the minute up to a cap.
+    // When a type dies out, the top tier's clock resets to zero and Harmony falls back to the tier below.
+    // The whole bonus is then scaled by how evenly the types share the dish: x0.5 when one type has almost all the
+    // cells, up to x1.5 when they are perfectly even.
+    harmonyTiers: [null, null, { perMinute: .2, cap: 1 }, { perMinute: .4, cap: 2 }],     // index = types present together
+    harmonyTimes: () => ECON.harmonyTiers.map(() => 0),
+    harmonyStep(times, census, seconds) {             // advance the clocks by `seconds` of play; returns the multiplier
+      const present = PARTICLES.filter((p, i) => p && !p.hidden && census[i].n > 0).length;
+      for (let k = 2; k < times.length; k++) times[k] = present >= k ? times[k] + seconds : 0;
+      return ECON.harmonyOf(times, census);
+    },
+    evenness(census) {                                // 0 = one type has everything, 1 = every type present has an equal share of the cells
+      const ns = PARTICLES.map((p, i) => p && !p.hidden ? census[i].n : 0).filter(n => n > 0), total = ns.reduce((a, b) => a + b, 0);
+      if (ns.length < 2) return 0;
+      const effective = total * total / ns.reduce((a, b) => a + b * b, 0);      // "effective number" of types
+      return (effective - 1) / (ns.length - 1);
+    },
+    harmonyOf(times, census) {
+      let bonus = 0;
+      for (let k = 2; k < times.length; k++) if (ECON.harmonyTiers[k]) bonus += Math.min(ECON.harmonyTiers[k].cap, ECON.harmonyTiers[k].perMinute * times[k] / 60);
+      return 1 + bonus * (0.5 + ECON.evenness(census));
+    },
     // census[i] = { n: living cells, births: cells born this generation, age: summed age (0-255 each) }
     // events[id] = how many times synergy `id` happened in a generation
-    income(census, events, unlocked, yieldLv) {
+    income(census, events, unlocked, yieldLv, harmony = 1) {
       const parts = PARTICLES.map((s, i) => !s || !s.earn || !unlocked[i] ? 0 : s.earn.rate * (
         s.earn.by === 'cell' ? census[i].n :
         s.earn.by === 'youth' ? census[i].n * s.earn.floor + (1 - s.earn.floor) * (census[i].n - census[i].age / 255) :
         census[i].births));
       const syn = EVENTS.map((e, id) => e && unlocked[e.a] && unlocked[e.b] ? e.pay * (events[id] || 0) : 0);
-      const sum = parts.reduce((a, b) => a + b, 0), sq = parts.reduce((a, b) => a + b * b, 0), synSum = syn.reduce((a, b) => a + b, 0);
-      // Harmony: x1 when one particle type earns everything, rising by half for each extra type earning an equal share.
-      const harmony = sum > 0 ? 1 + 0.5 * (sum * sum / sq - 1) : 1;
+      const sum = parts.reduce((a, b) => a + b, 0), synSum = syn.reduce((a, b) => a + b, 0);
       const mult = ECON.yieldMult(yieldLv) * harmony;
       return { parts: parts.map(p => p * mult), syn: syn.map(p => p * mult), harmony, total: (sum + synSum) * mult };
     },
