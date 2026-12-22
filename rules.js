@@ -30,14 +30,15 @@
       density: 1, sproutMax: 8, cost: 0, unlock: 0, living: true, wild: false, earn: null, blurb: '', earns: '' },
   ];
 
-  const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood
+  const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
+  const BLUE = 130;                                 // age from which Coral has turned blue: fire can take it
   // A living `victim` cell (at least `minAge` old) touched by at least `at` cells of `by` changes with probability `p`
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
   const TAKES = [
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
-    { victim: 'coral', by: 'spark', at: 1, p: .3,  minAge: OLD, into: 'ember', name: 'Wildfire', pay: 3 },   // a Spark sets dead Coral alight
-    { victim: 'coral', by: 'ember', at: 1, p: .06, minAge: OLD, into: 'ember', name: 'Wildfire', pay: 3 },   // and the fire creeps through the dead wood; young Coral will not burn
+    { victim: 'coral', by: 'spark', at: 1, p: .6,  minAge: BLUE, into: 'ember', name: 'Wildfire', pay: 3 },  // a Spark sets ageing Coral alight
+    { victim: 'coral', by: 'ember', at: 1, p: .2,  minAge: BLUE, into: 'ember', name: 'Wildfire', pay: 3 },  // and the fire runs through blue and white Coral; only pink growth will not burn
   ];
 
   // An empty cell with exactly `own` neighbours of `who` and at least `at` of `helper` gives birth to `who`.
