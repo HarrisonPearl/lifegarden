@@ -3,8 +3,8 @@
 //   node tools/playtest.js ladder [minutes=10] [dishLevel=2] [games=3]   income each particle set can sustain on a fixed dish, no upgrades
 //   add  name.field=value  (e.g. coral.earn.rate=0.01, take.ash.moss.at=1) to try numbers without editing rules.js
 //   node tools/playtest.js run <bot> [minutes=60] [seed]        a full game: unlocks, upgrades, dish growth
-//   bots: keeper (keeps every link of the food chain stocked, planting each on its prey), casual (a random tap every
-//         five seconds), mossonly (never unlocks anything: the baseline)
+//   bots: player (plays the three phases: Moss, then Coral cleared with Moss, then keeps a fire lit with Spark),
+//         casual (a random tap every five seconds), mossonly (never unlocks anything: the baseline)
 const { World, RULES } = require('./world.js');
 const { PARTICLES, EVENTS, ECON, idOf } = RULES;
 const fmt = n => n < 1000 ? n.toFixed(n < 10 ? 1 : 0) : n < 1e6 ? (n / 1e3).toFixed(1) + 'K' : (n / 1e6).toFixed(2) + 'M';
@@ -52,23 +52,25 @@ class Game {
 }
 
 // ---- bots ------------------------------------------------------------------------------------------------------
-const preyOf = k => { const t = RULES.TAKES.find(t => idOf(t.by) === k && idOf(t.into) === k); return t ? idOf(t.victim) : 0; };
 function shop(g) {                                  // every bot shops the same way
-  const next = PARTICLES.map((p, i) => i).filter(i => i && !g.unlocked[i] && i <= g.maxUnlock).sort((a, b) => PARTICLES[a].unlock - PARTICLES[b].unlock)[0];   // cheapest locked particle
+  const next = PARTICLES.map((p, i) => i).filter(i => i && !PARTICLES[i].hidden && !g.unlocked[i] && i <= g.maxUnlock).sort((a, b) => PARTICLES[a].unlock - PARTICLES[b].unlock)[0];   // cheapest locked particle
   if (next) g.unlock(next);
   if (g.crowd > 0.5) g.upgrade('dish');
   if (ECON.upgrades.yield.cost(g.lv.yield) < g.rate * 60) g.upgrade('yield');      // pays for itself within five minutes
   if (ECON.upgrades.seed.cost(g.lv.seed) < g.rate * 30) g.upgrade('seed');
 }
-function release(g, k) {                            // plant particle k where it can feed: on its prey, or anywhere for Moss
-  const prey = preyOf(k), at = prey ? g.world.randomCell(prey) : g.world.randomSpot();
-  return !!at && g.plant(k, at[0], at[1]);
-}
+const M_ = idOf('moss'), C_ = idOf('coral'), S_ = idOf('spark'), E_ = idOf('ember');
 const BOTS = {
-  keeper(g) {                                       // keeps every unlocked link of the chain stocked: re-releases anything under 1% of the dish
+  player(g) {                                       // plays the three phases as designed
     shop(g);
-    const area = Math.PI * g.world.R ** 2;
-    for (let k = 1; k < PARTICLES.length; k++) if (g.unlocked[k] && PARTICLES[k].wild && g.census[k].n < 0.01 * area && release(g, k)) break;
+    const w = g.world, c = g.census, area = Math.PI * w.R ** 2, tap = (k, at) => { at = at || w.randomSpot(); return g.plant(k, at[0], at[1]); };
+    if (!g.unlocked[C_]) { if (g.sec % 2 === 0) tap(M_); return; }                 // phase 1: Moss
+    if (c[C_].n + c[E_].n < 0.3 * area) { if (g.sec % 2 === 0) tap(C_); return; }  // get Coral established
+    if (g.unlocked[S_]) {                                                          // phase 3: keep a fire lit
+      if (c[E_].n === 0 && g.sec % 5 === 0) tap(S_, w.randomCell(C_, 200) || undefined);
+      return;
+    }
+    if (g.sec % 3 === 0) { const dead = w.randomCell(C_, 200); if (dead) tap(M_, dead); }   // phase 2: clear dead Coral with Moss
   },
   casual(g) {                                       // one random tap every five seconds, anywhere
     shop(g);
@@ -76,13 +78,13 @@ const BOTS = {
     const list = PARTICLES.map((p, i) => i).filter(i => g.unlocked[i]), k = list[g.world.rnd() * list.length | 0], at = g.world.randomSpot();
     g.plant(k, at[0], at[1]) || g.plant(1, at[0], at[1]);
   },
-  mossonly(g) { g.maxUnlock = 0; BOTS.keeper(g); },
+  mossonly(g) { g.maxUnlock = 0; BOTS.player(g); },
 };
 
 // ---- reports ---------------------------------------------------------------------------------------------------
 function ladder(minutes, dishLevel, seeds = 3) {
-  console.log(`Ladder: keeper bot, dish level ${dishLevel}, no upgrades, ${minutes} game-minutes per stage, averaged over ${seeds} games. Income is the average over the second half.\n`);
-  const order = PARTICLES.map((p, i) => i).filter(i => i).sort((a, b) => PARTICLES[a].unlock - PARTICLES[b].unlock);   // unlock order = price order
+  console.log(`Ladder: player bot, dish level ${dishLevel}, no upgrades, ${minutes} game-minutes per stage, averaged over ${seeds} games. Income is the average over the second half.\n`);
+  const order = PARTICLES.map((p, i) => i).filter(i => i && !PARTICLES[i].hidden).sort((a, b) => PARTICLES[a].unlock - PARTICLES[b].unlock);   // unlock order = price order
   let prev = 0;
   order.forEach((k, stage) => {
     let gross = 0, spend = 0, harmony = 0, area = 1; const raw = PARTICLES.map(() => 0), taps = PARTICLES.map(() => 0), cells = PARTICLES.map(() => 0), syn = EVENTS.map(() => 0);
@@ -91,7 +93,7 @@ function ladder(minutes, dishLevel, seeds = 3) {
       order.slice(0, stage + 1).forEach(i => g.unlocked[i] = true);
       let cnt = 0, spendStart = 0;
       for (let t = 0; t < minutes * 60; t++) {
-        BOTS.keeper(g, s); g.second();
+        BOTS.player(g, s); g.second();
         if (t === minutes * 30) spendStart = g.spent.taps;
         if (t >= minutes * 30) { gross += g.rate; harmony += g.inc.harmony; cnt++; area = Math.PI * g.world.R ** 2; g.census.forEach((c, i) => cells[i] += c.n); g.inc.syn.forEach((v, i) => syn[i] += v); }
       }
@@ -116,6 +118,32 @@ function run(botName, minutes, seed) {
   console.log('\nMilestones:'); for (const m of g.milestones) console.log(`  ${(m.sec / 60).toFixed(1).padStart(6)} min  ${m.what}  (income then ${fmt(m.rate)}/s)`);
   console.log(`\nEarned ${fmt(g.earned)}, spent ${fmt(g.spent.taps)} on taps and ${fmt(g.spent.shop)} in the shop. Taps: ` + PARTICLES.map((p, i) => p && g.taps[i] ? `${p.id} ${g.taps[i]}` : '').filter(Boolean).join(', '));
 }
+// The early game as designed, played by script on a small dish with free unlocks and no upgrades:
+//   Moss -> Coral boom and bust -> Moss clears the dead Coral -> Spark, then hands off to see if the burn cycle keeps itself going.
+function flow(dishLevel, seed) {
+  const g = new Game({ size: 256, dishLevel, joules: 1e9, unlockUpTo: 1, upgrades: false, seed }), w = g.world;
+  const M = idOf('moss'), C = idOf('coral'), S = idOf('spark');
+  const tap = (k, cell) => { const at = cell || w.randomSpot(); g.plant(k, at[0], at[1]); };
+  const phases = [
+    [0,   'MOSS: a Moss tap every 2 s',                                     t => { if (t % 2 === 0) tap(M); }],
+    [120, 'CORAL: six Coral taps, then hands off',                          t => { if (t === 120) g.unlocked[C] = true; if (t < 126) tap(C); }],
+    [300, 'CLEARING: a Moss tap on dead Coral every 3 s',                   t => { if (t % 3 === 0) tap(M, w.randomCell(C, 200)); }],
+    [480, 'SPARK: four Spark taps on dead Coral and four Moss, then hands off', t => { if (t === 480) g.unlocked[S] = true; if (t < 484) { tap(S, w.randomCell(C, 200)); tap(M); } }],
+    [1500, 'end', () => {}],
+  ];
+  console.log(`Flow test, dish ${w.R * 2} wide. Income is Joules per second before tap costs.\n`);
+  let sum = 0, cnt = 0, phase = -1;
+  for (let t = 0; t < 1500; t++) {
+    if (phases[phase + 1][0] === t) { phase++; console.log('-- ' + phases[phase][1]); }
+    phases[phase][2](t); g.second(); sum += g.inc.total; cnt++;
+    if ((t + 1) % (t < 480 ? 60 : 60) === 0) {
+      const c = g.census, avgAge = c[C].n ? c[C].age / c[C].n : 0;
+      console.log(`${String(t + 1).padStart(4)} s  income ${(sum / cnt).toFixed(0).padStart(5)}  cells: moss ${String(c[M].n).padStart(4)} coral ${String(c[C].n).padStart(5)} (avg age ${avgAge.toFixed(0).padStart(3)}) spark ${String(c[S].n).padStart(4)} burning ${String(c[idOf('ember')].n).padStart(4)}   from: ` +
+        PARTICLES.map((p, i) => p && g.inc.parts[i] >= 0.5 ? `${p.id} ${g.inc.parts[i].toFixed(0)}` : '').concat(EVENTS.map((e, i) => e && g.inc.syn[i] >= 0.5 ? `${e.name} ${g.inc.syn[i].toFixed(0)}` : '')).filter(Boolean).join(', '));
+      sum = 0; cnt = 0;
+    }
+  }
+}
 if (require.main === module) {
   // overrides for trying numbers without editing rules.js, e.g.  coral.earn.rate=0.01  spark.cost=60
   for (const kv of process.argv.slice(2).filter(x => x.includes('='))) {
@@ -129,6 +157,7 @@ if (require.main === module) {
   }
   const [mode, a, b, c] = process.argv.slice(2).filter(x => !x.includes('='));
   if (mode === 'ladder') ladder(+a || 10, b === undefined ? 2 : +b, +c || 3);
+  else if (mode === 'flow') flow(a === undefined ? 1 : +a, +b || 1);
   else if (mode === 'run' && BOTS[a]) run(a, +b || 60, +c || 1);
   else console.log('usage: node tools/playtest.js ladder [minutes] [dishLevel]  |  run <' + Object.keys(BOTS).join('|') + '> [minutes] [seed]');
 }

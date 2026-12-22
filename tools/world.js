@@ -56,7 +56,7 @@ class World {
         for (let k = 1; k < n; k++) {
           if (!c[k] || k === s) continue;
           const t = T.take[s][k];
-          if (!t || c[k] < t.at || this.rnd() >= t.p) continue;
+          if (!t || c[k] < t.at || a < t.minAge || this.rnd() >= t.p) continue;
           const useAlt = t.altShare && this.rnd() * 8 < t.altShare, into = useAlt ? t.alt : t.into;
           if (into) this.ev[useAlt ? t.evAlt : t.ev]++;
           a = 0;
@@ -64,8 +64,9 @@ class World {
           taken = true; break;
         }
         if (!taken) {
-          if (((T.survive[s] >> c[s]) & 1) && this.rnd() >= T.fade[s]) { if (a === 0 || this.rnd() < T.ageP[s]) a = Math.min(a + 1, 255); }
-          else { a = 0; if (T.states[s] > 2) g = 1; else s = 0; }
+          if (!((T.survive[s] >> c[s]) & 1)) { a = 0; if (T.states[s] > 2) g = 1; else s = 0; }
+          else if (this.rnd() < T.fade[s]) { a = 0; if (T.decayInto[s]) s = T.decayInto[s]; else if (T.states[s] > 2) g = 1; else s = 0; }
+          else { const ap = T.ageP[s]; a = Math.min(255, a + (ap > 1 ? 1 + (this.rnd() < ap - 1 ? 1 : 0) : (a === 0 || this.rnd() < ap ? 1 : 0))); }
         }
       } else if (s) { g++; if (g >= T.states[s] - 1) { s = 0; g = 0; } }
       else {

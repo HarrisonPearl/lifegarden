@@ -1,49 +1,49 @@
 // Particle rules. Shared by the game (index.html) and the offline tools (tools/), so anything tuned with the bots
 // is exactly what the game runs.
 //
-// The game is a food chain. Moss grows by itself. Every later particle spreads only by consuming the one before it,
-// and starves at a steady rate. Releasing a new predator tames the previous one and lets its prey rebound.
-//   birth / survive   neighbour counts (of its own kind) at which an empty cell is born / a living cell stays alive
-//   birthP   chance that a permitted birth actually happens each generation (how fast it creeps)
-//   fade     chance per generation that a living cell dies on its own (starvation)
-//   states   > 2 means dying cells fade through extra stages
+// Every particle is a Life-family rule: `birth` / `survive` list the neighbour counts (of its own kind) at which an
+// empty cell is born / a living cell stays alive. `states` > 2 means dying cells fade through extra stages.
+//   birthP   chance that a permitted birth actually happens each generation
+//   fade     chance per generation that a living cell dies on its own;  decayInto: what it leaves behind when it does
+//   ageP     how fast a cell ages, in age steps per generation (age runs 0-255; 1.25 = about 20 seconds to full age)
 //   density, sproutMax   how a tapped seed branches: chance to spread into each neighbour, and how crowded it may get
 //   cost     Joules per tap;  unlock: Joules to unlock
-//   living   counts towards how full the dish is;  wild: part of the food chain (the bots keep it stocked)
-//   earn     { by: 'cell', rate }  Joules per second per living cell
+//   living   counts towards how full the dish is;  wild: the bots keep it stocked
+//   earn     { by: 'cell' | 'youth' | 'birth', rate, floor }  Joules per second per cell / per brand-new cell, falling
+//            to `floor` of that at full age / per birth per generation
 (function (root) {
   const ALL = '012345678';
   const PARTICLES = [
     null,
-    { id: 'moss', name: 'Moss', birth: '12345678', birthP: .12, survive: ALL, fade: .01, states: 2, hue: .62, sat: 1, val: 1, ageShift: .3,
-      density: .8, sproutMax: 8, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .004 },
-      blurb: 'Grows by itself into any open space. Everything else lives off it.', earns: 'a little for every living cell' },
-    { id: 'coral', name: 'Coral', birth: '', survive: ALL, fade: .012, states: 2, hue: .14, sat: 1, val: 1, ageShift: .2,
-      density: .8, sproutMax: 8, cost: 40, unlock: 2500, living: true, wild: true, earn: { by: 'cell', rate: .004 },
-      blurb: 'Spreads only by eating Moss, and starves without it. Plant it on Moss.', earns: 'each time it eats Moss' },
-    { id: 'spark', name: 'Spark', birth: '', survive: ALL, fade: .02, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
-      density: .8, sproutMax: 8, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'cell', rate: .004 },
-      blurb: 'Spreads only by burning Coral, and dies out without it. Tames Coral so Moss can recover. Plant it on Coral.', earns: 'each time it burns Coral' },
-    { id: 'stone', name: 'Stone', birth: '', survive: ALL, states: 2, hue: 0, sat: .06, val: .5, ageShift: 0,
-      density: 1, sproutMax: 8, cost: 30, unlock: 8000, living: false, wild: false, earn: null,
-      blurb: 'Does nothing and blocks everything. Build walls and refuges.', earns: 'nothing: it is a building tool' },
-    { id: 'dew', name: 'Dew', birth: '', survive: ALL, fade: .01, states: 2, hue: .45, sat: .45, val: .95, ageShift: 0,
-      density: .8, sproutMax: 8, cost: 80, unlock: 400000, living: true, wild: true, earn: { by: 'cell', rate: .004 },
-      blurb: 'Spreads only by quenching Spark, and dries up without it. Tames Spark so Coral can recover. Plant it on Spark.', earns: 'each time it quenches Spark' },
+    { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3,
+      density: .5, sproutMax: 2, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .06 },
+      blurb: 'Settles into small gardens. Plant it on dead Coral to clear the wood and make room for new growth.', earns: 'for every living cell' },
+    { id: 'coral', name: 'Coral', birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .2,
+      density: .8, sproutMax: 8, cost: 40, unlock: 2500, living: true, wild: true, ageP: 1.25, earn: { by: 'youth', rate: .1, floor: .005 },
+      blurb: 'Solid growth that pays richly while new, then pales to blue and all but stops within about 20 seconds.', earns: 'a lot when new, almost nothing once it has paled' },
+    { id: 'spark', name: 'Spark', birth: '2', survive: '345', states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
+      density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
+      blurb: 'Restless fire. Burns Coral so it keeps renewing, and breeds beside Moss.', earns: 'each time it burns Coral' },
+    // Not planted by the player: this is Coral on fire. It smoulders for a few seconds, then leaves fresh Coral behind.
+    { id: 'ember', name: 'Ember', hidden: true, birth: '', survive: ALL, fade: .03, decayInto: 'coral', states: 2, hue: .9, sat: .6, val: 1, ageShift: .1,
+      density: 1, sproutMax: 8, cost: 0, unlock: 0, living: true, wild: false, earn: null, blurb: '', earns: '' },
   ];
 
-  // A living `victim` cell touched by at least `at` cells of `by` turns into `into` with probability `p` per generation
-  // (or dies if `into` is null). `altShare` eighths of the time it turns into `alt` instead.
+  const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood
+  // A living `victim` cell (at least `minAge` old) touched by at least `at` cells of `by` changes with probability `p`
+  // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
   const TAKES = [
-    { victim: 'moss',  by: 'coral', at: 1, p: .04, into: 'coral', name: 'Grazing',   pay: .5 },   // Coral eats Moss
-    { victim: 'coral', by: 'spark', at: 1, p: .04, into: 'spark', name: 'Wildfire',  pay: 1.5 },    // Spark burns Coral
-    { victim: 'spark', by: 'dew',   at: 1, p: .04, into: 'dew',   name: 'Quenching', pay: 12 },    // Dew quenches Spark
+    { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
+    { victim: 'coral', by: 'spark', at: 1, p: .3,  minAge: OLD, into: 'ember', name: 'Wildfire', pay: 3 },   // a Spark sets dead Coral alight
+    { victim: 'coral', by: 'ember', at: 1, p: .06, minAge: OLD, into: 'ember', name: 'Wildfire', pay: 3 },   // and the fire creeps through the dead wood; young Coral will not burn
   ];
 
   // An empty cell with exactly `own` neighbours of `who` and at least `at` of `helper` gives birth to `who`.
-  // One helper per particle. None in use at the moment; the game does not yet count these as synergies (the bots do).
-  const FEEDS = [];
+  // One helper per particle. `name` + `pay` make it a synergy.
+  const FEEDS = [
+    { who: 'spark', helper: 'moss', own: 1, at: 2, p: 1, name: 'Kindling', pay: .15 },                       // a lone Spark beside Moss can breed
+  ];
 
   const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
   const idOf = name => name == null ? 0 : PARTICLES.findIndex(p => p && p.id === name);
@@ -52,21 +52,22 @@
   const table = {
     n, MAX,
     birth: PARTICLES.map(p => p ? mask(p.birth) : 0), survive: PARTICLES.map(p => p ? mask(p.survive) : 0),
-    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
+    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
     sproutP: PARTICLES.map(p => p ? p.density : 0), sproutMax: PARTICLES.map(p => p ? p.sproutMax : 0),
     feedBy: new Array(n).fill(0), feedOwn: new Array(n).fill(0), feedAt: new Array(n).fill(0), feedP: new Array(n).fill(0),
     feedEv: new Array(n).fill(0),
-    take: Array.from({ length: n }, () => new Array(n).fill(null)),   // take[victim][attacker] = { at, p, into, alt, altShare, ev, evAlt }
+    take: Array.from({ length: n }, () => new Array(n).fill(null)),   // take[victim][attacker] = { at, p, into, alt, altShare, minAge, ev, evAlt }
   };
+  table.decayInto = PARTICLES.map(p => p ? idOf(p.decayInto) : 0);
   // Synergies: every paying interaction gets an event id the simulation tags new cells with, so they can be counted.
   const EVENTS = [null];
-  const addEvent = (name, a, b, pay) => pay ? EVENTS.push({ name, a, b, pay }) - 1 : 0;
+  const addEvent = (name, a, b, pay) => { if (!pay) return 0; const at = EVENTS.findIndex(e => e && e.name === name); return at > 0 ? at : EVENTS.push({ name, a, b, pay }) - 1; };
   for (const f of FEEDS) {
     const k = idOf(f.who); table.feedBy[k] = idOf(f.helper); table.feedOwn[k] = f.own; table.feedAt[k] = f.at; table.feedP[k] = f.p;
     table.feedEv[k] = addEvent(f.name, idOf(f.helper), k, f.pay);
   }
   for (const t of TAKES) table.take[idOf(t.victim)][idOf(t.by)] = {
-    at: t.at, p: t.p, into: idOf(t.into), alt: idOf(t.alt), altShare: t.altShare || 0,
+    at: t.at, p: t.p, into: idOf(t.into), alt: idOf(t.alt), altShare: t.altShare || 0, minAge: t.minAge || 0,
     ev: addEvent(t.name, idOf(t.by), idOf(t.victim), t.pay), evAlt: addEvent(t.altName, idOf(t.by), idOf(t.victim), t.altPay),
   };
 
@@ -85,7 +86,9 @@
     // events[id] = how many times synergy `id` happened in a generation
     income(census, events, unlocked, yieldLv) {
       const parts = PARTICLES.map((s, i) => !s || !s.earn || !unlocked[i] ? 0 : s.earn.rate * (
-        s.earn.by === 'cell' ? census[i].n : census[i].births));
+        s.earn.by === 'cell' ? census[i].n :
+        s.earn.by === 'youth' ? census[i].n * s.earn.floor + (1 - s.earn.floor) * (census[i].n - census[i].age / 255) :
+        census[i].births));
       const syn = EVENTS.map((e, id) => e && unlocked[e.a] && unlocked[e.b] ? e.pay * (events[id] || 0) : 0);
       const sum = parts.reduce((a, b) => a + b, 0), sq = parts.reduce((a, b) => a + b * b, 0), synSum = syn.reduce((a, b) => a + b, 0);
       // Harmony: x1 when one particle type earns everything, rising by half for each extra type earning an equal share.
