@@ -34,7 +34,9 @@
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
   const TAKES = [
-    { victim: 'moss',  by: 'spark', at: 1, p: .05, minAge: CHARGED, into: 'moss' },                         // charged Moss touched by Sparks fires for a couple of seconds, then is spent (age back to 0) but unharmed
+    // Charged Moss touched by Sparks fires for about four seconds, then is spent (age back to 0) but unharmed.
+    // Bot-tested: at .012 a burst can outlast the recharge and never fizzle.
+    { victim: 'moss',  by: 'spark', at: 1, p: .025, minAge: CHARGED, into: 'moss' },
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
