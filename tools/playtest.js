@@ -2,6 +2,7 @@
 //
 //   node tools/playtest.js ladder [minutes=10] [dishLevel=2] [games=3]   income each particle set can sustain on a fixed dish, no upgrades
 //   add  name.field=value  (e.g. coral.earn.rate=0.01, take.ash.moss.at=1) to try numbers without editing rules.js
+//   node tools/playtest.js burst [dishLevel=1] [seed]            Moss and Spark alone: one Spark dropped on a charged Moss map
 //   node tools/playtest.js run <bot> [minutes=60] [seed]        a full game: unlocks, upgrades, dish growth
 //   bots: player (plays the three phases: Moss, then Coral cleared with Moss, then keeps a fire lit with Spark),
 //         casual (a random tap every five seconds), mossonly (never unlocks anything: the baseline)
@@ -144,6 +145,25 @@ function flow(dishLevel, seed) {
     }
   }
 }
+// Moss and Spark alone: grow a dotted map of Moss, let it settle and charge, then drop one Spark on it and watch second by second.
+function burst(dishLevel, seed) {
+  const g = new Game({ size: 256, dishLevel, joules: 1e9, unlockUpTo: 1, upgrades: false, seed }), w = g.world, M = idOf('moss'), S = idOf('spark');
+  g.unlocked[S] = true;
+  const charged = () => { let n = 0; for (const [y, x0, x1] of w.spans) for (let x = x0, i = y * w.N + x0; x <= x1; x++, i++) if (w.sp[i] === M && !w.st[i] && w.age[i] >= RULES.table.mature[M]) n++; return n; };
+  for (let t = 0; t < 180; t++) { if (t < 110 && t % 2 === 0) { const at = w.randomSpot(); g.plant(M, at[0], at[1]); } g.second(); }
+  console.log(`Burst test, dish ${w.R * 2} wide: ${g.census[M].n} Moss cells settled (${charged()} charged), income ${g.inc.total.toFixed(0)}/s. One Spark tap on Moss, then nothing.`);
+  const K = EVENTS.findIndex(e => e && e.name === 'Kindling'), base = g.inc.total;
+  for (let round = 1; round <= 6; round++) {
+    const at = w.randomCell(M), mossBefore = g.census[M].n; g.plant(S, at[0], at[1]);
+    let extra = 0, peak = 0, peakIncome = 0, last = 0, kindled = 0, line = [];
+    for (let t = 1; t <= 70; t++) {
+      g.second(); extra += g.inc.total - base; kindled += w.ev[K]; peak = Math.max(peak, g.census[S].n); peakIncome = Math.max(peakIncome, g.inc.total); if (g.census[S].n) last = t;
+      if (round === 1 && (t <= 10 || t % 5 === 0)) line.push(`      +${String(t).padStart(2)} s  income ${g.inc.total.toFixed(0).padStart(5)}/s  sparks ${String(g.census[S].n).padStart(4)}  moss ${g.census[M].n} (${charged()} charged)`);
+    }
+    console.log(`  tap ${round}: burst earned ${extra.toFixed(0).padStart(5)} J, peak income ${peakIncome.toFixed(0).padStart(4)}/s, peak sparks ${String(peak).padStart(4)}, lasted ${String(last).padStart(2)} s, sparks thrown ${String(kindled).padStart(5)}, moss ${mossBefore} -> ${g.census[M].n}`);
+    if (line.length) console.log(line.join('\n'));
+  }
+}
 if (require.main === module) {
   // overrides for trying numbers without editing rules.js, e.g.  coral.earn.rate=0.01  spark.cost=60
   for (const kv of process.argv.slice(2).filter(x => x.includes('='))) {
@@ -157,6 +177,7 @@ if (require.main === module) {
   }
   const [mode, a, b, c] = process.argv.slice(2).filter(x => !x.includes('='));
   if (mode === 'ladder') ladder(+a || 10, b === undefined ? 2 : +b, +c || 3);
+  else if (mode === 'burst') burst(a === undefined ? 1 : +a, +b || 1);
   else if (mode === 'flow') flow(a === undefined ? 1 : +a, +b || 1);
   else if (mode === 'run' && BOTS[a]) run(a, +b || 60, +c || 1);
   else console.log('usage: node tools/playtest.js ladder [minutes] [dishLevel]  |  run <' + Object.keys(BOTS).join('|') + '> [minutes] [seed]');

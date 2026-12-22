@@ -6,6 +6,7 @@
 //   birthP   chance that a permitted birth actually happens each generation
 //   fade     chance per generation that a living cell dies on its own;  decayInto: what it leaves behind when it does
 //   whiteFrom, whiteTo   ages between which the cell bleaches to white (its hue shift finishes at whiteFrom)
+//   mature   age from which the cell counts as a helper in FEEDS (Moss: charged)
 //   ageP     how fast a cell ages, in age steps per generation (age runs 0-255; 1.25 = about 20 seconds to full age)
 //   density, sproutMax   how a tapped seed branches: chance to spread into each neighbour, and how crowded it may get
 //   cost     Joules per tap;  unlock: Joules to unlock
@@ -14,11 +15,12 @@
 //            to `floor` of that at full age / per birth per generation
 (function (root) {
   const ALL = '012345678';
+  const CHARGED = 200;                              // age (0-255) at which Moss is charged: about 40 seconds after it grew or last fired
   const PARTICLES = [
     null,
-    { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3,
+    { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3, mature: CHARGED, ageP: .5,
       density: .5, sproutMax: 2, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .06 },
-      blurb: 'Settles into small gardens. Plant it on dead Coral to clear the wood and make room for new growth.', earns: 'for every living cell' },
+      blurb: 'Settles into small gardens and slowly charges up (green to yellow). A Spark makes charged Moss throw off more Sparks. Planted on dead Coral, it clears the wood.', earns: 'for every living cell' },
     { id: 'coral', name: 'Coral', birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .25, whiteFrom: 130, whiteTo: 210,
       density: .8, sproutMax: 8, cost: 40, unlock: 2500, living: true, wild: true, ageP: 1.25, earn: { by: 'youth', rate: .1, floor: .005 },
       blurb: 'Solid growth that pays richly while new. It turns from pink to blue, then white when it dies, about 20 seconds on.', earns: 'a lot when new, almost nothing once it has turned white' },
@@ -32,15 +34,16 @@
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
   const TAKES = [
+    { victim: 'moss',  by: 'spark', at: 1, p: .05, minAge: CHARGED, into: 'moss' },                         // charged Moss touched by Sparks fires for a couple of seconds, then is spent (age back to 0) but unharmed
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
 
-  // An empty cell with exactly `own` neighbours of `who` and at least `at` of `helper` gives birth to `who`.
+  // An empty cell with exactly `own` neighbours of `who` and at least `at` mature `helper` neighbours gives birth to `who`.
   // One helper per particle. `name` + `pay` make it a synergy.
   const FEEDS = [
-    { who: 'spark', helper: 'moss', own: 1, at: 2, p: 1, name: 'Kindling', pay: .15 },                       // a lone Spark beside Moss can breed
+    { who: 'spark', helper: 'moss', own: 1, at: 1, p: 1, name: 'Kindling', pay: 10 },                         // a Spark beside charged Moss throws off new Sparks
   ];
 
   const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
@@ -50,7 +53,7 @@
   const table = {
     n, MAX,
     birth: PARTICLES.map(p => p ? mask(p.birth) : 0), survive: PARTICLES.map(p => p ? mask(p.survive) : 0),
-    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
+    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], mature: PARTICLES.map(p => p ? (p.mature || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
     sproutP: PARTICLES.map(p => p ? p.density : 0), sproutMax: PARTICLES.map(p => p ? p.sproutMax : 0),
     feedBy: new Array(n).fill(0), feedOwn: new Array(n).fill(0), feedAt: new Array(n).fill(0), feedP: new Array(n).fill(0),
     feedEv: new Array(n).fill(0),

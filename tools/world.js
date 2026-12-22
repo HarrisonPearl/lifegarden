@@ -9,7 +9,7 @@ class World {
     const len = size * size;
     this.sp = new Uint8Array(len); this.st = new Uint8Array(len); this.age = new Uint8Array(len);
     this.sp2 = new Uint8Array(len); this.st2 = new Uint8Array(len); this.age2 = new Uint8Array(len);
-    this.c = new Int32Array(this.n); this.gen = 0;
+    this.c = new Int32Array(this.n); this.cc = new Int32Array(this.n); this.gen = 0;   // neighbours per particle: all living, and mature only
     this.ev = new Float64Array(RULES.EVENTS.length);      // synergy events since the caller last cleared it
     this.setRadius(radius);
   }
@@ -33,7 +33,7 @@ class World {
       if ((x - cx) ** 2 + (y - cy) ** 2 < r * r && this.inDish(x, y) && this.rnd() < PARTICLES[k].density) { const i = y * this.N + x; this.sp[i] = k; this.st[i] = 0; this.age[i] = 0; }
   }
   step() {
-    const { N, n, sp, st, age, sp2, st2, age2, c } = this;
+    const { N, n, sp, st, age, sp2, st2, age2, c, cc } = this;
     sp2.fill(0); st2.fill(0); age2.fill(0);
     const off = [-N - 1, -N, -N + 1, -1, 1, N - 1, N, N + 1];
     for (const [y, x0, x1] of this.spans) for (let x = x0, i = y * N + x0; x <= x1; x++, i++) {
@@ -41,14 +41,14 @@ class World {
       for (let q = 0; q < 8; q++) {
         const j = i + off[q], s = sp[j];
         if (!s) continue;
-        if (!any) { c.fill(0); any = 1; }
+        if (!any) { c.fill(0); cc.fill(0); any = 1; }
         const g = st[j];
-        if (g === 0) c[s]++;
+        if (g === 0) { c[s]++; if (age[j] >= T.mature[s]) cc[s]++; }
         else if (g === 7) { const e = age[j]; if (e > se) { se = e; ssp = s; sn = 1; } else if (e === se && s === ssp) sn++; }
       }
       let s = sp[i], g = st[i], a = age[i];
       if (!s && !any) continue;
-      if (!any) c.fill(0);
+      if (!any) { c.fill(0); cc.fill(0); }
       if (g !== 7 && se >= 2 && sn <= T.sproutMax[ssp] && this.rnd() < T.sproutP[ssp]) { s = ssp; g = 7; a = se - 1; }
       else if (g === 7) { if (a <= 1) { g = 0; a = 0; } else a--; }
       else if (s && g === 0) {
@@ -74,7 +74,7 @@ class World {
         for (let k = 1; k < n; k++) {
           if (!c[k]) continue;
           let ok = ((T.birth[k] >> c[k]) & 1) && this.rnd() < T.birthP[k], fed = false;
-          if (!ok && T.feedBy[k]) ok = fed = c[k] === T.feedOwn[k] && c[T.feedBy[k]] >= T.feedAt[k] && this.rnd() < T.feedP[k];
+          if (!ok && T.feedBy[k]) ok = fed = c[k] === T.feedOwn[k] && cc[T.feedBy[k]] >= T.feedAt[k] && this.rnd() < T.feedP[k];
           if (ok && (c[k] > bc || (c[k] === bc && this.rnd() > .5))) { best = k; bc = c[k]; bestFed = fed; }
         }
         if (best) { s = best; g = 0; a = 0; if (bestFed) this.ev[T.feedEv[best]]++; }
