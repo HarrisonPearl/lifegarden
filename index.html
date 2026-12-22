@@ -53,7 +53,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=7"></script>
+<script src="rules.js?v=8"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -177,6 +177,7 @@ precision highp float; precision highp int;
 const int M = 16;
 uniform sampler2D uState;
 uniform float uHue[M], uSat[M], uVal[M], uAgeShift[M], uTime;
+uniform vec2 uWhite[M];   // ages between which a cell bleaches to white (0, 0 = never)
 uniform int uStates[M];
 out vec4 o;
 vec3 pal(float t){ return .5 + .5 * cos(6.28318 * (t + vec3(0., .33, .67))); }
@@ -189,8 +190,13 @@ void main(){
   vec3 col;
   if (sp > 0 && stage == 0) {
     float age = float(s.g);
-    col = tint(sp, age / 255. * uAgeShift[sp] + wave);
-    col = mix(col, vec3(uVal[sp]), age < 2. ? .55 : .0);         // newborn flash
+    if (uWhite[sp].y > 0.) {                                     // ages through its hue shift, then bleaches: white means dead
+      col = tint(sp, min(age / uWhite[sp].x, 1.) * uAgeShift[sp] + wave * .5);
+      col = mix(col, vec3(.86), smoothstep(uWhite[sp].x, uWhite[sp].y, age));
+    } else {
+      col = tint(sp, age / 255. * uAgeShift[sp] + wave);
+      col = mix(col, vec3(uVal[sp]), age < 2. ? .55 : .0);       // newborn flash
+    }
   } else if (sp > 0 && stage == 7) {
     col = mix(tint(sp, wave), vec3(1.), .45);                    // sprouts glow pale while they branch
   } else if (sp > 0) {
@@ -373,6 +379,7 @@ gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 2 * T.MAX, T.MAX, 0, gl.RGBA, gl.UNSIG
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 gl.useProgram(color.p);
 gl.uniform1iv(color.u.uStates, pad(T.states, Int32Array));
+gl.uniform2fv(color.u.uWhite, new Float32Array(T.MAX * 2).map((_, i) => { const sp = SPECIES[i >> 1]; return sp ? ((i & 1) ? sp.whiteTo : sp.whiteFrom) || 0 : 0; }));
 for (const [u, k] of [['uHue', 'hue'], ['uSat', 'sat'], ['uVal', 'val'], ['uAgeShift', 'ageShift']]) gl.uniform1fv(color.u[u], pad(SPECIES.map(s => s ? s[k] : 0), Float32Array));
 
 function simPass(doStep, brush) {

@@ -5,6 +5,7 @@
 // empty cell is born / a living cell stays alive. `states` > 2 means dying cells fade through extra stages.
 //   birthP   chance that a permitted birth actually happens each generation
 //   fade     chance per generation that a living cell dies on its own;  decayInto: what it leaves behind when it does
+//   whiteFrom, whiteTo   ages between which the cell bleaches to white (its hue shift finishes at whiteFrom)
 //   ageP     how fast a cell ages, in age steps per generation (age runs 0-255; 1.25 = about 20 seconds to full age)
 //   density, sproutMax   how a tapped seed branches: chance to spread into each neighbour, and how crowded it may get
 //   cost     Joules per tap;  unlock: Joules to unlock
@@ -18,14 +19,14 @@
     { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .06 },
       blurb: 'Settles into small gardens. Plant it on dead Coral to clear the wood and make room for new growth.', earns: 'for every living cell' },
-    { id: 'coral', name: 'Coral', birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .2,
+    { id: 'coral', name: 'Coral', birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .25, whiteFrom: 130, whiteTo: 210,
       density: .8, sproutMax: 8, cost: 40, unlock: 2500, living: true, wild: true, ageP: 1.25, earn: { by: 'youth', rate: .1, floor: .005 },
-      blurb: 'Solid growth that pays richly while new, then pales to blue and all but stops within about 20 seconds.', earns: 'a lot when new, almost nothing once it has paled' },
+      blurb: 'Solid growth that pays richly while new. It turns from pink to blue, then white when it dies, about 20 seconds on.', earns: 'a lot when new, almost nothing once it has turned white' },
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns Coral so it keeps renewing, and breeds beside Moss.', earns: 'each time it burns Coral' },
     // Not planted by the player: this is Coral on fire. It smoulders for a few seconds, then leaves fresh Coral behind.
-    { id: 'ember', name: 'Ember', hidden: true, birth: '', survive: ALL, fade: .03, decayInto: 'coral', states: 2, hue: .9, sat: .6, val: 1, ageShift: .1,
+    { id: 'ember', name: 'Ember', hidden: true, birth: '', survive: ALL, fade: .03, decayInto: 'coral', states: 2, hue: .9, sat: 1, val: 1, ageShift: .05,
       density: 1, sproutMax: 8, cost: 0, unlock: 0, living: true, wild: false, earn: null, blurb: '', earns: '' },
   ];
 
