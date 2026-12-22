@@ -22,9 +22,9 @@
     { id: 'coral', name: 'Coral', birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .25, whiteFrom: 130, whiteTo: 210,
       density: .8, sproutMax: 8, cost: 40, unlock: 2500, living: true, wild: true, ageP: 1.25, earn: { by: 'youth', rate: .1, floor: .005 },
       blurb: 'Solid growth that pays richly while new. It turns from pink to blue, then white when it dies, about 20 seconds on.', earns: 'a lot when new, almost nothing once it has turned white' },
-    { id: 'spark', name: 'Spark', birth: '2', survive: '345', states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
+    { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
-      blurb: 'Restless fire. Burns through any Coral it touches and breeds beside Moss. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
+      blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
@@ -33,7 +33,8 @@
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
   const TAKES = [
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
-    { victim: 'coral', by: 'spark', at: 1, p: .7, into: 'spark', name: 'Wildfire', pay: 3 },                 // any Spark touching Coral burns it, whatever its age
+    // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
+    { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
 
   // An empty cell with exactly `own` neighbours of `who` and at least `at` of `helper` gives birth to `who`.
