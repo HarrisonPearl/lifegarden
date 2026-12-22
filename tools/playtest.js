@@ -198,6 +198,7 @@ function dewTest(dishLevel, games, every = 70, partB = true) {
   const tap = (g, k, cell) => { const at = cell || g.world.randomSpot(); return g.plant(k, at[0], at[1]); };
   console.log(`A. Burst: Moss map, one Spark tap every ${every} s, six taps. Dish level ${dishLevel}.`);
   for (const dewTaps of [0, 10, 25]) {
+    const syn = EVENTS.map(() => 0); let mossPeak = 0;
     let earned = 0, quench = 0, kindle = 0, dewLeft = 0, dewStart = 0, mossEnd = 0, duds = 0, n = 0;
     for (let seed = 1; seed <= games; seed++) {
       const g = setup(seed), w = g.world;
@@ -207,12 +208,12 @@ function dewTest(dishLevel, games, every = 70, partB = true) {
       const base = g.inc.total / g.inc.harmony; dewStart += g.census[D].n;
       for (let round = 0; round < 6; round++) {
         tap(g, S, w.randomCell(M)); let e = 0;
-        for (let t = 0; t < every; t++) { g.second(); e += g.inc.total / g.inc.harmony - base; quench += w.ev[Q] * EVENTS[Q].pay / 10; kindle += w.ev[K] * EVENTS[K].pay / 10; }
+        for (let t = 0; t < every; t++) { g.second(); e += g.inc.total / g.inc.harmony - base; quench += w.ev[Q] * EVENTS[Q].pay / 10; kindle += w.ev[K] * EVENTS[K].pay / 10; EVENTS.forEach((ev, id) => { if (ev) syn[id] += w.ev[id] * ev.pay / 10; }); mossPeak = Math.max(mossPeak, g.census[M].n); }
         earned += e; n++; if (e < 100) duds++;
       }
       dewLeft += g.census[D].n; mossEnd += g.census[M].n;
     }
-    console.log(`  ${String(dewTaps).padStart(2)} Dew taps: ${(earned / n / every * 60).toFixed(0).padStart(5)} J a minute; average burst ${(earned / n).toFixed(0).padStart(5)} J before Harmony (Kindling ${(kindle / n).toFixed(0)}, Quenching ${(quench / n).toFixed(0)}), duds ${duds}/${n}, Dew cells ${(dewStart / games).toFixed(0)} -> ${(dewLeft / games).toFixed(0)}, Moss at end ${(mossEnd / games).toFixed(0)}`);
+    console.log(`  ${String(dewTaps).padStart(2)} Dew taps: ${(earned / n / every * 60).toFixed(0).padStart(5)} J a minute; average burst ${(earned / n).toFixed(0).padStart(5)} J before Harmony (${EVENTS.map((ev, id) => ev && syn[id] ? `${ev.name} ${(syn[id] / n).toFixed(0)}` : '').filter(Boolean).join(', ')}), duds ${duds}/${n}, Dew cells ${(dewStart / games).toFixed(0)} -> ${(dewLeft / games).toFixed(0)}, Moss at end ${(mossEnd / games).toFixed(0)} (peak ${mossPeak})`);
   }
   if (!partB) return;
   console.log(`B. Firebreak: Coral dish, then lit in one spot and left alone for 10 minutes.`);

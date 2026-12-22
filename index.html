@@ -53,7 +53,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=19"></script>
+<script src="rules.js?v=20"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -143,9 +143,10 @@ void main(){
         } else {
           float ap = uAgeP[sp], r = rnd(p, uFrame + 613);
           boosted = uMisc[sp].z > 0 && c[uMisc[sp].z] > 0;            // a booster nearby adds a step
-          if (!boosted && uMisc[sp].z > 0 && uMore[sp].y > 1) {       // look one ring further out
-            for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
-              if (abs(dx) < 2 && abs(dy) < 2) continue;
+          if (!boosted && uMisc[sp].z > 0 && uMore[sp].y > 1) {       // look further out, up to its reach (3 at most)
+            int R = min(uMore[sp].y, 3);
+            for (int dy = -3; dy <= 3; dy++) for (int dx = -3; dx <= 3; dx++) {
+              if ((abs(dx) < 2 && abs(dy) < 2) || abs(dx) > R || abs(dy) > R) continue;
               ivec4 n = ivec4(texelFetch(uState, (p + ivec2(dx, dy)) & (uSize - 1), 0) * 255. + .5);
               if (n.r == uMisc[sp].z && (n.a >> 5) == 0) boosted = true;
             }
@@ -292,8 +293,8 @@ void main(){
   vec3 bg = mix(vec3(.012, .008, .03), vec3(.03, .02, .07), inside);
   bg += vec3(.25, .18, .5) * exp(-abs(r - uRadius) * uScale * .12) * .5;   // dish rim
   // Halo: the blurred Dew mask, reaching about as far as Dew boosts Moss, with a brighter rim
-  float hl = max(lod, 1.7), hm = mix(textureLod(uPrev, uv, hl).a, textureLod(uCur, uv, hl).a, uMix);
-  vec3 halo = vec3(.12, .62, .58) * (smoothstep(.012, .09, hm) * .2 + smoothstep(.012, .035, hm) * (1. - smoothstep(.035, .1, hm)) * .3);
+  float hl = max(lod, 2.1), hm = mix(textureLod(uPrev, uv, hl).a, textureLod(uCur, uv, hl).a, uMix);
+  vec3 halo = vec3(.12, .62, .58) * (smoothstep(.008, .07, hm) * .2 + smoothstep(.008, .025, hm) * (1. - smoothstep(.025, .08, hm)) * .3);
   col = bg + col + glow + halo * inside;
   col = 1. - exp(-col * 1.9);
   o = vec4(pow(col, vec3(.9)), 1.);

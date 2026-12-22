@@ -68,7 +68,7 @@ class World {
         if (!taken) {
           if (!((T.survive[s] >> c[s]) & 1) && !(T.sustainBy[s] && c[T.sustainBy[s]])) { a = 0; if (T.states[s] > 2) g = 1; else s = 0; }
           else if (this.rnd() < T.fade[s]) { a = 0; if (T.decayInto[s]) s = T.decayInto[s]; else if (T.states[s] > 2) g = 1; else s = 0; }
-          else { const ap = T.ageP[s]; a = Math.min(255, a + (ap > 1 ? 1 + (this.rnd() < ap - 1 ? 1 : 0) : (a === 0 || this.rnd() < ap ? 1 : 0))); boosted = T.boostBy[s] && (c[T.boostBy[s]] || (T.boostRadius[s] > 1 && this.near(i, T.boostBy[s]))) ? 1 : 0; a = Math.min(255, a + boosted); }
+          else { const ap = T.ageP[s]; a = Math.min(255, a + (ap > 1 ? 1 + (this.rnd() < ap - 1 ? 1 : 0) : (a === 0 || this.rnd() < ap ? 1 : 0))); boosted = T.boostBy[s] && (c[T.boostBy[s]] || (T.boostRadius[s] > 1 && this.near(i, T.boostBy[s], T.boostRadius[s]))) ? 1 : 0; a = Math.min(255, a + boosted); }
         }
       } else if (s) { g++; if (g >= T.states[s] - 1) { s = 0; g = 0; } }
       else {
@@ -86,9 +86,9 @@ class World {
     this.sp = sp2; this.sp2 = sp; this.st = st2; this.st2 = st; this.age = age2; this.age2 = age; this.bo = bo2; this.bo2 = bo;
     this.gen++;
   }
-  near(i, k) {                                   // is a living cell of particle k exactly two cells away? (the ring around the 3x3 neighbourhood)
+  near(i, k, R) {                                // is a living cell of particle k within R cells, beyond the 3x3 neighbourhood?
     const { N, sp, st } = this;
-    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       if (dx > -2 && dx < 2 && dy > -2 && dy < 2) continue;
       const j = i + dy * N + dx; if (sp[j] === k && st[j] === 0) return true;
     }

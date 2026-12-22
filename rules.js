@@ -21,21 +21,22 @@
   const CHARGED = 200;                              // age (0-255) at which Moss is charged: about 40 seconds after it grew or last fired
   const PARTICLES = [
     null,
-    { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3, mature: CHARGED, ageP: .5, boostBy: 'dew', boostRadius: 2,
+    { id: 'moss', name: 'Moss', birth: '3', survive: '23', states: 2, hue: .62, sat: 1, val: 1, ageShift: .3, mature: CHARGED, ageP: .5, boostBy: 'dew', boostRadius: 3,
       density: .5, sproutMax: 2, cost: 5, unlock: 0, living: true, wild: true, earn: { by: 'cell', rate: .06 },
-      blurb: 'Settles into small gardens and slowly charges up (green to yellow). A Spark makes charged Moss throw off more Sparks. Planted on dead Coral, it clears the wood.', earns: 'for every living cell' },
+      blurb: 'Settles into small gardens and slowly charges up (green to yellow). A Spark makes charged Moss throw off more Sparks. Inside the glow of Dew it charges three times as fast and its Sparks pay far more. Planted on dead Coral, it clears the wood.', earns: 'for every living cell' },
     { id: 'coral', name: 'Coral', birth: '3', survive: '45678', states: 2, hue: .14, sat: 1, val: 1, ageShift: .25, whiteFrom: 130, whiteTo: 210,
       density: .8, sproutMax: 8, cost: 40, unlock: 2500, living: true, wild: true, ageP: 1.25, earn: { by: 'youth', rate: .1, floor: .005 },
       blurb: 'Solid growth that pays richly while new. It turns from pink to blue, then white when it dies, about 20 seconds on.', earns: 'a lot when new, almost nothing once it has turned white' },
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
-    { id: 'dew', name: 'Dew', birth: '12345678', birthP: .001, survive: ALL, fade: .005, states: 2, hue: .52, sat: .85, val: 1, ageShift: 0, halo: true,
+    { id: 'dew', name: 'Dew', birth: '12345678', birthP: .00025, survive: ALL, fade: .00125, states: 2, hue: .52, sat: .85, val: 1, ageShift: 0, halo: true,
       density: .9, sproutMax: 8, cost: 80, unlock: 250000, living: true, wild: false, earn: null,
-      blurb: 'A puddle that slowly spreads into a thinning mist as it evaporates. It puts out any Spark that touches it, fire cannot cross it, and Moss inside its glow shimmers and charges three times as fast.', earns: 'each time it puts out a Spark' },
+      blurb: 'A puddle that slowly spreads into a thinning mist as it evaporates. Moss inside its glow shimmers, charges three times as fast and throws off much richer Sparks. It also puts out any Spark that touches it, so fire cannot cross it.', earns: 'through the Moss it feeds' },
   ];
 
-  // Dew's spread and evaporation are bot-tuned: at a spread of .004 or more it takes over the dish, at .0004 it just dries up.
+  // Dew's spread and evaporation are bot-tuned as a pair: spreading at much more than a fifth of the evaporation rate lets it
+  // take over the dish. Tried and dropped (bots): Moss eating Dew, and Dew keeping Moss alive - dense Moss chokes the Sparks.
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
   // A living `victim` cell (at least `minAge` old) touched by at least `at` cells of `by` changes with probability `p`
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
@@ -46,7 +47,7 @@
     { victim: 'moss',  by: 'spark', at: 1, p: .025, minAge: CHARGED, into: 'moss' },
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
     { victim: 'spark', by: 'dew',   at: 1, p: 1, into: null },                                               // Dew puts out any Spark touching it
-    { victim: 'dew',   by: 'spark', at: 1, p: 1, into: 'dew', alt: null, altShare: 1, name: 'Quenching', pay: 300 },  // and pays well for it; one time in eight that Dew cell dries up
+    { victim: 'dew',   by: 'spark', at: 1, p: 1, into: 'dew', alt: null, altShare: 1, name: 'Quenching', pay: 30 },   // and pays a little for it; one time in eight that Dew cell dries up
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
@@ -55,7 +56,7 @@
   // neighbours gives birth to `who`. `boostName` + `boostPay`: the synergy paid instead when that helper is itself boosted.
   // One helper per particle. `name` + `pay` make it a synergy.
   const FEEDS = [
-    { who: 'spark', helper: 'moss', own: 1, at: 1, p: 1, name: 'Kindling', pay: 10 },                         // a Spark beside charged Moss throws off new Sparks
+    { who: 'spark', helper: 'moss', own: 1, at: 1, p: 1, name: 'Kindling', pay: 10, boostName: 'Steam', boostPay: 400 },   // a Spark beside charged Moss throws off new Sparks; Sparks from Dew-fed Moss pay far more
   ];
 
   const mask = s => [...s].reduce((m, d) => m | (1 << +d), 0);
