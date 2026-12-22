@@ -90,7 +90,8 @@
     // When a type dies out, the top tier's clock resets to zero and Harmony falls back to the tier below.
     // The whole bonus is then scaled by how evenly the types share the dish: x0.5 when one type has almost all the
     // cells, up to x1.5 when they are perfectly even.
-    harmonyTiers: [null, null, { perMinute: .2, cap: 1 }, { perMinute: .4, cap: 2 }],     // index = types present together
+    // Three together is hard to hold (the bots rarely manage a minute), so it builds fifteen times faster and caps higher.
+    harmonyTiers: [null, null, { perMinute: .2, cap: 1 }, { perMinute: 3, cap: 6 }],      // index = types present together
     harmonyTimes: () => ECON.harmonyTiers.map(() => 0),
     harmonyStep(times, census, seconds) {             // advance the clocks by `seconds` of play; returns the multiplier
       const present = PARTICLES.filter((p, i) => p && !p.hidden && census[i].n > 0).length;
