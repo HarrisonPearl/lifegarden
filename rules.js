@@ -47,7 +47,7 @@
       density: .6, sproutMax: 4, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
     { id: 'flint', name: 'Flint', line: true, solid: true, birth: '', survive: ALL, states: 2, hue: .08, sat: .3, val: .62, ageShift: 0,
       density: 1, sproutMax: 8, cost: 40, unlock: 1000000, living: false, wild: false, earn: null,
-      blurb: 'A fuse. Drag to draw a line of it. Any Spark lights it, the fire runs along the line, and where it reaches a Geode it sets the Geode off.', earns: 'nothing itself: it carries fire to your Geodes' },
+      blurb: 'A fuse. Drag to draw a line of it. Any Spark lights it and the fire runs along the line. It sets off any Geode it reaches and sets dead Coral alight.', earns: 'nothing itself: it carries fire to your Geodes' },
     // Not planted by the player: Flint that is alight. It lasts one generation, lighting the Flint next to it.
     { id: 'fuse', name: 'Fuse', hidden: true, birth: '', survive: ALL, fade: 1, states: 5, hue: .9, sat: .5, val: 1, ageShift: 0,
       density: 1, sproutMax: 8, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
@@ -72,6 +72,7 @@
     { victim: 'flint', by: 'blast', at: 1, p: 1, into: 'fuse' },                                              // a Geode's blast lights Flint too
     { victim: 'flint', by: 'flare', at: 1, p: 1, into: 'fuse' },
     { victim: 'geode', by: 'fuse',  at: 1, p: 1, into: 'flare', name: 'Burst', pay: 500, lump: true },        // burning Flint sets off a Geode, charged or not
+    { victim: 'coral', by: 'fuse',  at: 1, p: 1, minAge: OLD, into: 'spark', sprout: 3, name: 'Wildfire', pay: 3 },   // burning Flint sets dead Coral alight, as a Spark tap would
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
