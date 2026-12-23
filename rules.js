@@ -6,7 +6,8 @@
 //   birthP   chance that a permitted birth actually happens each generation
 //   fade     chance per generation that a living cell dies on its own;  decayInto: what it leaves behind when it does
 //            (decaySprout: as a seedling that branches for that many generations)
-//   whiteFrom, whiteTo   ages between which the cell bleaches to white (its hue shift finishes at whiteFrom)
+//   whiteFrom, whiteTo   ages between which the cell bleaches to white (its hue shift finishes at whiteFrom);
+//            with glowHue it brightens to that hue instead (a Geode charging from dark teal to bright cyan)
 //   mature   age from which the cell counts as a helper in FEEDS (Moss: charged)
 //   boostBy  this particle within `boostRadius` cells makes the cell age one extra step per generation (Dew charges Moss faster)
 //   halo     draw a soft glow around it reaching about as far as it boosts others
@@ -33,9 +34,9 @@
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
-    { id: 'geode', name: 'Geode', solid: true, birth: '', survive: ALL, states: 2, ageP: 0, boostBy: 'spark', hue: .25, sat: .85, val: .8, ageShift: 0, whiteFrom: 4, whiteTo: FULL,
+    { id: 'geode', name: 'Geode', solid: true, birth: '', survive: ALL, states: 2, ageP: 0, boostBy: 'spark', hue: .52, sat: .95, val: .5, ageShift: 0, whiteFrom: 4, whiteTo: FULL, glowHue: .5,
       density: 1, sproutMax: 8, cost: 2000, unlock: 250000, living: false, wild: false, earn: null,
-      blurb: 'A crystal that stores every Spark that touches it, glowing whiter as it fills. When any part of it is full, the next Spark sets off the whole crystal: it explodes into a wide cloud of Sparks for a big payout, and the blast sets off any other Geode within reach.', earns: 'a lump sum when it bursts' },
+      blurb: 'A crystal that stores every Spark that touches it, glowing from dark teal to bright cyan as it fills. When any part of it is full, the next Spark sets off the whole crystal: it explodes into a wide cloud of Sparks for a big payout, and the blast sets off any other Geode within reach.', earns: 'a lump sum when it bursts' },
     // Not planted by the player. A Geode going off: `flare` races through the crystal, then swells into a `blast` cloud that sets off
     // any other Geode it reaches and finally turns into Sparks.
     { id: 'flare', name: 'Flare', hidden: true, birth: '', survive: ALL, fade: .5, decayInto: 'blast', decaySprout: 11, states: 2, hue: .86, sat: .2, val: 1, ageShift: 0,

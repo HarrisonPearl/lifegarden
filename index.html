@@ -54,7 +54,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=24"></script>
+<script src="rules.js?v=25"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -200,6 +200,7 @@ const int M = 16;
 uniform sampler2D uState;
 uniform float uHue[M], uSat[M], uVal[M], uAgeShift[M], uTime;
 uniform vec2 uWhite[M];   // ages between which a cell bleaches to white (0, 0 = never)
+uniform float uGlowHue[M]; // if 0 or more, it brightens to this hue instead of bleaching
 uniform float uHalo[M];   // 1 for particles that get a halo; written to alpha so its blurred mips give the halo's shape
 uniform int uStates[M];
 out vec4 o;
@@ -215,7 +216,8 @@ void main(){
     float age = float(s.g);
     if (uWhite[sp].y > 0.) {                                     // ages through its hue shift, then bleaches: white means dead
       col = tint(sp, min(age / uWhite[sp].x, 1.) * uAgeShift[sp] + wave * .5);
-      col = mix(col, vec3(.86), smoothstep(uWhite[sp].x, uWhite[sp].y, age));
+      vec3 target = uGlowHue[sp] >= 0. ? mix(pal(uGlowHue[sp]), vec3(1.), .3) : vec3(.86);
+      col = mix(col, target, smoothstep(uWhite[sp].x, uWhite[sp].y, age));
     } else {
       col = tint(sp, age / 255. * uAgeShift[sp] + wave);
       col = mix(col, vec3(uVal[sp]), age < 2. ? .55 : .0);       // newborn flash
@@ -411,6 +413,7 @@ gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParame
 gl.useProgram(color.p);
 gl.uniform1iv(color.u.uStates, pad(T.states, Int32Array));
 gl.uniform1fv(color.u.uHalo, pad(SPECIES.map(s => s && s.halo ? 1 : 0), Float32Array));
+gl.uniform1fv(color.u.uGlowHue, pad(SPECIES.map(s => s && s.glowHue != null ? s.glowHue : -1), Float32Array));
 gl.uniform2fv(color.u.uWhite, new Float32Array(T.MAX * 2).map((_, i) => { const sp = SPECIES[i >> 1]; return sp ? ((i & 1) ? sp.whiteTo : sp.whiteFrom) || 0 : 0; }));
 for (const [u, k] of [['uHue', 'hue'], ['uSat', 'sat'], ['uVal', 'val'], ['uAgeShift', 'ageShift']]) gl.uniform1fv(color.u[u], pad(SPECIES.map(s => s ? s[k] : 0), Float32Array));
 
