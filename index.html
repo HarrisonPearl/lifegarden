@@ -515,6 +515,7 @@ canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, downAt: performance.now(), at: toWorld(e.clientX, e.clientY), drew: false });
   pinchDist = 0;
+  if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinchDist = Math.hypot(a.x - b.x, a.y - b.y); }   // the spread the pinch starts from
 });
 canvas.addEventListener('pointermove', e => {
   const p = pointers.get(e.pointerId); if (!p) return;
@@ -527,11 +528,12 @@ canvas.addEventListener('pointermove', e => {
       p.at = w;
     }
   } else if (pointers.size === 1) {
-    if (p.moved > 8) { cam.x -= dx * dpr / cam.scale; cam.y -= dy * dpr / cam.scale; clampCam(); }
+    // One finger never moves the dish (it takes two); a mouse has no second finger, so dragging with one still does.
+    if (e.pointerType === 'mouse' && p.moved > 8) { cam.x -= dx * dpr / cam.scale; cam.y -= dy * dpr / cam.scale; clampCam(); }
   } else if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
-    if (a.moved <= 12 && b.moved <= 12) return;                // two still fingers are two taps, not a pinch
     const dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (a.moved <= 12 && b.moved <= 12) { pinchDist = dist; return; }   // two still fingers are two taps, not a pinch; keep the starting spread up to date
     cam.x -= dx * dpr / cam.scale / 2; cam.y -= dy * dpr / cam.scale / 2;
     if (pinchDist) zoomAt(mx, my, dist / pinchDist);
     pinchDist = dist; clampCam();
@@ -541,7 +543,7 @@ const up = e => {
   const p = pointers.get(e.pointerId); if (!p) return;
   pointers.delete(e.pointerId);
   pinchDist = 0;
-  if (e.type === 'pointerup' && !p.drew && p.moved <= 8 && performance.now() - p.downAt < 400) {   // a quick, still touch is a tap, whatever the other fingers are doing
+  if (e.type === 'pointerup' && !p.drew && p.moved <= 12 && performance.now() - p.downAt < 400) {   // a quick, still touch is a tap, whatever the other fingers are doing
     const w = toWorld(e.clientX, e.clientY);
     plant(w.x, w.y);
     document.getElementById('hint').style.opacity = 0;
@@ -577,7 +579,7 @@ spButtons.forEach(b => b.onclick = () => {
     eco.units -= s.unlock; eco.unlocked[sp] = true; toast(s.name + ' unlocked. ' + s.blurb + ' ' + fmt(s.cost) + ' Joules a ' + (s.line ? 'cell' : 'tap') + '.', 7000); save();
   }
   selected = sp; refreshSpecies();
-  if (sp !== ERASER && s.line) toast('Drag on the dish to draw ' + s.name + '. Use two fingers to move or zoom.', 5000);
+  if (sp !== ERASER && s.line) toast('Drag on the dish to draw ' + s.name + '.', 4000);
 });
 pauseBtn.onclick = () => { paused = !paused; pauseBtn.textContent = paused ? '▶' : '❚❚'; };
 document.getElementById('shopBtn').onclick = () => { shopEl.classList.toggle('open'); renderShop(); };
