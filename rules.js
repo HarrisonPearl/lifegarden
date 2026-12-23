@@ -30,9 +30,13 @@
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
+    { id: 'vent', name: 'Vent', birth: '', survive: ALL, fade: .0001, states: 2, hue: .97, sat: .6, val: .65, ageShift: 0,
+      density: .9, sproutMax: 8, cost: 300, unlock: 250000, living: false, wild: false, earn: null,
+      blurb: 'A smouldering vent. When dead Coral grows against it, it spits a clump of Sparks into the wood. It slowly burns itself out.', earns: 'nothing itself: it keeps the fire coming back' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
+  // (`sprout`: the new cell starts as a seedling that branches for that many generations, like a tap.)
   // A living `victim` cell (at least `minAge` old) touched by at least `at` cells of `by` changes with probability `p`
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
@@ -41,10 +45,12 @@
     // Bot-tested: at .012 a burst can outlast the recharge and never fizzle.
     { victim: 'moss',  by: 'spark', at: 1, p: .025, minAge: CHARGED, into: 'moss' },
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
+    { victim: 'coral', by: 'vent',  at: 1, p: .003, minAge: OLD, into: 'spark', sprout: 4 },                        // dead Coral touching a Vent is seeded with Sparks, exactly as a Spark tap would
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
 
+  // (`helper` may be a list: their neighbours are counted together.)
   // An empty cell with exactly `own` neighbours of `who` (at least that many if negative) and at least `at` mature `helper`
   // neighbours gives birth to `who`. `boostName` + `boostPay`: the synergy paid instead when that helper is itself boosted.
   // One helper per particle. `name` + `pay` make it a synergy.
@@ -71,13 +77,13 @@
   // Synergies: every paying interaction gets an event id the simulation tags new cells with, so they can be counted.
   const EVENTS = [null];
   const addEvent = (name, a, b, pay) => { if (!pay) return 0; const at = EVENTS.findIndex(e => e && e.name === name); return at > 0 ? at : EVENTS.push({ name, a, b, pay }) - 1; };
-  for (const f of FEEDS) {
-    const k = idOf(f.who); table.feedBy[k] = idOf(f.helper); table.feedOwn[k] = f.own; table.feedAt[k] = f.at; table.feedP[k] = f.p;
-    table.feedEv[k] = addEvent(f.name, idOf(f.helper), k, f.pay);
-    table.feedEvBoost[k] = addEvent(f.boostName, idOf(f.helper), k, f.boostPay);
+  for (const f of FEEDS) {                           // feedBy is a bit mask of helper particles
+    const k = idOf(f.who), helpers = [].concat(f.helper); table.feedBy[k] = helpers.reduce((m, h) => m | (1 << idOf(h)), 0); table.feedOwn[k] = f.own; table.feedAt[k] = f.at; table.feedP[k] = f.p;
+    table.feedEv[k] = addEvent(f.name, idOf(helpers[0]), k, f.pay);
+    table.feedEvBoost[k] = addEvent(f.boostName, idOf(helpers[0]), k, f.boostPay);
   }
   for (const t of TAKES) table.take[idOf(t.victim)][idOf(t.by)] = {
-    at: t.at, p: t.p, into: idOf(t.into), alt: idOf(t.alt), altShare: t.altShare || 0, minAge: t.minAge || 0,
+    at: t.at, p: t.p, into: idOf(t.into), alt: idOf(t.alt), altShare: t.altShare || 0, minAge: t.minAge || 0, sprout: t.sprout || 0,
     ev: addEvent(t.name, idOf(t.by), idOf(t.victim), t.pay), evAlt: addEvent(t.altName, idOf(t.by), idOf(t.victim), t.altPay),
   };
 

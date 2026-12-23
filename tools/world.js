@@ -62,7 +62,7 @@ class World {
           const useAlt = t.altShare && this.rnd() * 8 < t.altShare, into = useAlt ? t.alt : t.into;
           if (into) this.ev[useAlt ? t.evAlt : t.ev]++;
           a = 0;
-          if (into) s = into; else if (T.states[s] > 2) g = 1; else s = 0;
+          if (into) { s = into; if (t.sprout && !useAlt) { g = 7; a = t.sprout; } } else if (T.states[s] > 2) g = 1; else s = 0;
           taken = true; break;
         }
         if (!taken) {
@@ -72,14 +72,14 @@ class World {
         }
       } else if (s) { g++; if (g >= T.states[s] - 1) { s = 0; g = 0; } }
       else {
-        let best = 0, bc = 0, bestFed = false;
+        let best = 0, bc = 0, bestFed = false, bestBoost = 0, hb = 0;
         for (let k = 1; k < n; k++) {
           if (!c[k]) continue;
           let ok = ((T.birth[k] >> c[k]) & 1) && this.rnd() < T.birthP[k], fed = false;
-          if (!ok && T.feedBy[k]) { const own = T.feedOwn[k]; ok = fed = (own < 0 ? c[k] >= -own : c[k] === own) && cc[T.feedBy[k]] >= T.feedAt[k] && this.rnd() < T.feedP[k]; }
-          if (ok && (c[k] > bc || (c[k] === bc && this.rnd() > .5))) { best = k; bc = c[k]; bestFed = fed; }
+          if (!ok && T.feedBy[k]) { const own = T.feedOwn[k]; let helpers = 0; hb = 0; for (let h = 1; h < n; h++) if ((T.feedBy[k] >> h) & 1) { helpers += cc[h]; hb += cb[h]; } ok = fed = (own < 0 ? c[k] >= -own : c[k] === own) && helpers >= T.feedAt[k] && this.rnd() < T.feedP[k]; }
+          if (ok && (c[k] > bc || (c[k] === bc && this.rnd() > .5))) { best = k; bc = c[k]; bestFed = fed; bestBoost = fed ? hb : 0; }
         }
-        if (best) { s = best; g = 0; a = 0; if (bestFed) this.ev[cb[T.feedBy[best]] && T.feedEvBoost[best] ? T.feedEvBoost[best] : T.feedEv[best]]++; }
+        if (best) { s = best; g = 0; a = 0; if (bestFed) this.ev[bestBoost && T.feedEvBoost[best] ? T.feedEvBoost[best] : T.feedEv[best]]++; }
       }
       if (s) { sp2[i] = s; st2[i] = g; age2[i] = a; bo2[i] = boosted && g === 0 ? 1 : 0; }
     }
