@@ -11,9 +11,11 @@ for (let seed = 1; seed <= 4; seed++) {
   for (let t = 0; t < 60; t++) { if (t < 30 && t % 2 === 0) tap(M); g.second(); }               // Moss first
   for (let t = 0; t < 40; t++) { if (t < 3) tap(C); g.second(); }                                // then Coral
   for (let i = 0; i < 6; i++) { const m = w.randomCell(M); if (m) tap(D, m); }                   // Dew on Moss
-  for (let i = 0; i < 2; i++) tap(S, w.randomCell(C) || undefined);                              // one fire to start
+  if (!process.env.NOFIRE) for (let i = 0; i < 2; i++) tap(S, w.randomCell(C) || undefined);       // one fire to start
+  const relight = +process.env.RELIGHT || 0;
   let sum = 0, coralSum = 0, minCoral = 1e9, fire = 0, wispSum = 0, dead = -1, wispGone = -1, litSum = 0; const T_ = 1200, snap = [];
   for (let t = 1; t <= T_; t++) {
+    if (relight && t % relight === 0) for (let i = 0; i < 2; i++) { const d = w.randomCell(C, 200); if (d) tap(S, d); }   // optional: the player lights dead Coral now and then
     g.second(); const c = g.census; sum += g.inc.total / g.inc.harmony; coralSum += c[C].n; minCoral = Math.min(minCoral, c[C].n);
     if (c[S].n) fire++; wispSum += c[W].n + c[L].n; litSum += c[L].n;
     if (!c[C].n && dead < 0) dead = t; if (!(c[W].n + c[L].n + c[D].n) && wispGone < 0) wispGone = t;

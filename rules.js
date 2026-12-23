@@ -51,6 +51,7 @@
     { victim: 'dew',     by: 'moss',    at: 1, p: .3, into: null },                                          // and is used up doing it
     { victim: 'wisp',    by: 'spark',   at: 1, p: 1, into: 'litwisp' },                                      // a Wisp absorbs a Spark and lights up
     { victim: 'spark',   by: 'wisp',    at: 1, p: 1, into: null },
+    { victim: 'coral',   by: 'dew',     at: 1, p: 0, minAge: OLD, into: 'wisp' },                           // (off by default) Dew lying dormant wakes into a Wisp when dead Coral reaches it
     { victim: 'coral',   by: 'wisp',    at: 1, p: .05, minAge: OLD, into: 'wisp', name: 'Grazing', pay: 2 },       // Wisps graze on dead Coral and multiply
     { victim: 'coral',   by: 'litwisp', at: 1, p: .5, into: 'spark', name: 'Wildfire', pay: 3 },             // a lit Wisp sets Coral alight wherever it wanders
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
