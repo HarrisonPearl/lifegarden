@@ -11,6 +11,8 @@
 //   mature   age from which the cell counts as a helper in FEEDS (Moss: charged)
 //   boostBy  this particle within `boostRadius` cells makes the cell age one extra step per generation (Dew charges Moss faster)
 //   halo     draw a soft glow around it reaching about as far as it boosts others
+//   line     drawn by dragging, one cell at a time, instead of planted as a seedling (cost is per cell)
+//   disc     a tap plants a ready-made round patch instead of a branching seedling (its radius grows with Bigger seeds)
 //   solid    seedlings cannot branch into it (planting next to a Geode does not eat it)
 //   sustainBy  a neighbour of this particle keeps the cell alive whatever its own rule says (Moss clings to Dew)
 //   ageP     how fast a cell ages, in age steps per generation (age runs 0-255; 1.25 = about 20 seconds to full age)
@@ -34,7 +36,7 @@
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
-    { id: 'geode', name: 'Geode', solid: true, birth: '', survive: ALL, states: 2, ageP: 0, boostBy: 'spark', hue: .52, sat: .95, val: .5, ageShift: 0, whiteFrom: 4, whiteTo: FULL, glowHue: .5,
+    { id: 'geode', name: 'Geode', solid: true, disc: true, birth: '', survive: ALL, states: 2, ageP: 0, boostBy: 'spark', hue: .52, sat: .95, val: .5, ageShift: 0, whiteFrom: 4, whiteTo: FULL, glowHue: .5,
       density: 1, sproutMax: 8, cost: 2000, unlock: 250000, living: false, wild: false, earn: null,
       blurb: 'A crystal that stores every Spark that touches it, glowing from dark teal to bright cyan as it fills. When any part of it is full, the next Spark sets off the whole crystal: it explodes into a wide cloud of Sparks for a big payout, and the blast sets off any other Geode within reach.', earns: 'a lump sum when it bursts' },
     // Not planted by the player. A Geode going off: `flare` races through the crystal, then swells into a `blast` cloud that sets off
@@ -43,11 +45,17 @@
       density: 1, sproutMax: 8, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
     { id: 'blast', name: 'Blast', hidden: true, birth: '', survive: ALL, fade: .5, decayInto: 'spark', states: 2, hue: .88, sat: .55, val: 1, ageShift: 0,
       density: .6, sproutMax: 4, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
+    { id: 'flint', name: 'Flint', line: true, solid: true, birth: '', survive: ALL, states: 2, hue: .08, sat: .3, val: .62, ageShift: 0,
+      density: 1, sproutMax: 8, cost: 40, unlock: 1000000, living: false, wild: false, earn: null,
+      blurb: 'A fuse. Drag to draw a line of it. Any Spark lights it, the fire runs along the line, and where it reaches a Geode it sets the Geode off.', earns: 'nothing itself: it carries fire to your Geodes' },
+    // Not planted by the player: Flint that is alight. It lasts one generation, lighting the Flint next to it.
+    { id: 'fuse', name: 'Fuse', hidden: true, birth: '', survive: ALL, fade: 1, states: 5, hue: .9, sat: .5, val: 1, ageShift: 0,
+      density: 1, sproutMax: 8, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
   // (`sprout`: the new cell starts as a seedling that branches for that many generations, like a tap. `lump`: the synergy pays
-  // `pay` Joules once per change instead of a rate.)
+  // `pay` Joules once per change; it shows up as a spike in the income rate, and the game counts it every generation.)
   // A living `victim` cell (at least `minAge` old) touched by at least `at` cells of `by` changes with probability `p`
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
@@ -59,6 +67,11 @@
     { victim: 'geode', by: 'spark', at: 1, p: 1, minAge: FULL, into: 'flare', name: 'Burst', pay: 500, lump: true },   // a full Geode cell touched by a Spark goes off...
     { victim: 'geode', by: 'flare', at: 1, p: 1, into: 'flare', name: 'Burst', pay: 500, lump: true },                // ...and sets off the whole crystal in a chain. Paid once per cell.
     { victim: 'geode', by: 'blast', at: 1, p: 1, into: 'flare', name: 'Burst', pay: 500, lump: true },                // The blast cloud sets off any other Geode it reaches.
+    { victim: 'flint', by: 'spark', at: 1, p: 1, into: 'fuse' },                                              // a Spark lights Flint
+    { victim: 'flint', by: 'fuse',  at: 1, p: 1, into: 'fuse' },                                              // and the fire runs along it, one cell a generation
+    { victim: 'flint', by: 'blast', at: 1, p: 1, into: 'fuse' },                                              // a Geode's blast lights Flint too
+    { victim: 'flint', by: 'flare', at: 1, p: 1, into: 'fuse' },
+    { victim: 'geode', by: 'fuse',  at: 1, p: 1, into: 'flare', name: 'Burst', pay: 500, lump: true },        // burning Flint sets off a Geode, charged or not
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
@@ -102,7 +115,8 @@
 
   // The economy, shared so the playtest bots (tools/playtest.js) play exactly the game's numbers.
   const ECON = {
-    start: 30,                                        // Joules a new game begins with
+    start: 30,
+    gensPerSecond: 10,                                        // Joules a new game begins with
     radii(maxRadius) { const r = [40]; while (r[r.length - 1] < maxRadius) r.push(Math.min(maxRadius, Math.round(r[r.length - 1] * 1.3))); return r; },
     upgrades: {
       dish:  { cost: l => 2000 * Math.pow(6, l) },   // max level depends on the world size
@@ -111,6 +125,7 @@
     },
     yieldMult: l => Math.pow(1.2, l),
     seedEnergy: l => 4 + l,                           // generations a planted seed branches for
+    discRadius: l => 3.9 + l,                         // radius of a round patch (Geode): 3.9 is about 49 cells
     // Harmony: a bonus for keeping several particle types alive in the dish at once. times[k] is how many seconds
     // k or more types have been present without a break. Each tier adds its own bonus, growing by the minute up to a cap.
     // When a type dies out, the top tier's clock resets to zero and Harmony falls back to the tier below.
@@ -135,12 +150,6 @@
       for (let k = 2; k < times.length; k++) if (ECON.harmonyTiers[k]) bonus += Math.min(ECON.harmonyTiers[k].cap, ECON.harmonyTiers[k].perMinute * times[k] / 60);
       return 1 + bonus * (0.5 + ECON.evenness(census));
     },
-    // Lump-sum synergies (a Geode bursting): Joules paid once for `counts[id]` occurrences.
-    lumps(counts, unlocked, yieldLv, harmony = 1) {
-      let total = 0;
-      EVENTS.forEach((e, id) => { if (e && e.lump && unlocked[e.a] && unlocked[e.b]) total += e.pay * (counts[id] || 0); });
-      return total * ECON.yieldMult(yieldLv) * harmony;
-    },
     // census[i] = { n: living cells, births: cells born this generation, age: summed age (0-255 each) }
     // events[id] = how many times synergy `id` happened in a generation
     income(census, events, unlocked, yieldLv, harmony = 1) {
@@ -148,7 +157,8 @@
         s.earn.by === 'cell' ? census[i].n :
         s.earn.by === 'youth' ? census[i].n * s.earn.floor + (1 - s.earn.floor) * (census[i].n - census[i].age / 255) :
         census[i].births));
-      const syn = EVENTS.map((e, id) => e && !e.lump && unlocked[e.a] && unlocked[e.b] ? e.pay * (events[id] || 0) : 0);
+      // A `lump` synergy pays `pay` Joules per occurrence (it happens in a single generation); the rest pay `pay` per second per occurrence per generation.
+      const syn = EVENTS.map((e, id) => e && unlocked[e.a] && unlocked[e.b] ? e.pay * (events[id] || 0) * (e.lump ? ECON.gensPerSecond : 1) : 0);
       const sum = parts.reduce((a, b) => a + b, 0), synSum = syn.reduce((a, b) => a + b, 0);
       const mult = ECON.yieldMult(yieldLv) * harmony;
       return { parts: parts.map(p => p * mult), syn: syn.map(p => p * mult), harmony, total: (sum + synSum) * mult };

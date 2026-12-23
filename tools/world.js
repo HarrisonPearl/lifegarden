@@ -29,6 +29,24 @@ class World {
     x |= 0; y |= 0; if (!this.inDish(x, y)) return false;
     const i = y * this.N + x; this.sp[i] = k; this.st[i] = 7; this.age[i] = energy; return true;
   }
+  line(x0, y0, x1, y1, k) {                      // a drawn line of particle k (Flint); returns how many cells it set
+    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) | 0; let made = 0;
+    for (let q = 0; q <= n; q++) {
+      const x = Math.round(x0 + (x1 - x0) * (n ? q / n : 0)), y = Math.round(y0 + (y1 - y0) * (n ? q / n : 0)), i = y * this.N + x;
+      if (!this.inDish(x, y) || (this.sp[i] && T.solid[this.sp[i]])) continue;
+      this.sp[i] = k; this.st[i] = 0; this.age[i] = 0; made++;
+    }
+    return made;
+  }
+  disc(cx, cy, k, r) {                           // a solid round patch, as a tap plants a Geode; never over other solid cells
+    cx = Math.floor(cx) + .5; cy = Math.floor(cy) + .5; let made = 0;
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+      const i = y * this.N + x;
+      if ((x + .5 - cx) ** 2 + (y + .5 - cy) ** 2 >= r * r || !this.inDish(x, y) || (this.sp[i] && T.solid[this.sp[i]])) continue;
+      this.sp[i] = k; this.st[i] = 0; this.age[i] = 0; made++;
+    }
+    return made;
+  }
   blob(cx, cy, k, r) {                           // a ready-made random patch (balance simulator)
     for (let y = cy - r | 0; y <= cy + r; y++) for (let x = cx - r | 0; x <= cx + r; x++)
       if ((x - cx) ** 2 + (y - cy) ** 2 < r * r && this.inDish(x, y) && this.rnd() < PARTICLES[k].density) { const i = y * this.N + x; this.sp[i] = k; this.st[i] = 0; this.age[i] = 0; }

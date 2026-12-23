@@ -26,7 +26,7 @@ class Game {
     for (let i = 0; i < 10; i++) this.world.step();
     const c = this.census = this.world.census();
     this.inc = ECON.income(c, Array.from(this.world.ev, v => v / 10), this.unlocked, this.lv.yield, ECON.harmonyStep(this.harmonyT, c, 1));
-    this.lump = ECON.lumps(this.world.ev, this.unlocked, this.lv.yield, this.inc.harmony); this.J += this.lump; this.earned += this.lump; this.lumpTotal = (this.lumpTotal || 0) + this.lump;
+    this.lump = EVENTS.reduce((a, e, id) => a + (e && e.lump ? this.inc.syn[id] : 0), 0);          // the part of this second's income that came from lump sums (already inside inc.total)
     this.rate += (this.inc.total - this.rate) * 0.35;
     this.J += this.rate; this.earned += this.rate; this.sec++;
     this.crowd = PARTICLES.reduce((a, p, i) => a + (p && p.living ? c[i].n : 0), 0) / (Math.PI * this.world.R ** 2);
@@ -37,6 +37,7 @@ class Game {
     if (this.J < cost) { if (k === 1 && this.rate < 0.05) cost = 0; else return false; }
     this.J -= cost; this.spent.taps += cost; this.taps[k]++;
     this.harmonyT.fill(0);                          // seeding resets Harmony
+    if (PARTICLES[k].disc) return this.world.disc(x, y, k, ECON.discRadius(this.lv.seed)) > 0;
     return this.world.plant(x, y, k, ECON.seedEnergy(this.lv.seed));
   }
   unlock(k) {

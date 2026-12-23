@@ -14,7 +14,7 @@ for (let seed = 1; seed <= 3; seed++) {
   const g0 = g.census[G].n; let rate = 0, lump = 0, bursts = 0, burstCells = 0, first = -1, lastN = g0; const T_ = 600, log = [];
   for (let t = 1; t <= T_; t++) {
     if (t % every === 1) tap(S, w.randomCell(M));
-    g.second(); rate += g.inc.total / g.inc.harmony; lump += g.lump / g.inc.harmony;
+    g.second(); rate += (g.inc.total - g.lump) / g.inc.harmony; lump += g.lump / g.inc.harmony;
     if (w.ev[B]) { bursts++; burstCells += w.ev[B]; if (first < 0) first = t; }
     if (t % 150 === 0) { let full = 0, part = 0; for (const [y, x0, x1] of w.spans) for (let x = x0, i = y * w.N + x0; x <= x1; x++, i++) if (w.sp[i] === G && !w.st[i]) { if (w.age[i] >= 60) full++; else if (w.age[i] > 3) part++; } log.push(`${t / 60}min geode ${g.census[G].n} (${part} charging, ${full} full)`); }
   }
