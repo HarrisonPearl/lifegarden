@@ -34,7 +34,10 @@
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
     { id: 'geode', name: 'Geode', solid: true, birth: '', survive: ALL, states: 2, ageP: 0, boostBy: 'spark', hue: .25, sat: .85, val: .8, ageShift: 0, whiteFrom: 4, whiteTo: FULL,
       density: 1, sproutMax: 8, cost: 2000, unlock: 250000, living: false, wild: false, earn: null,
-      blurb: 'A crystal that stores every Spark that touches it, glowing whiter as it fills. Each part that fills up bursts into a clump of Sparks at the next touch, for a big payout.', earns: 'a lump sum when it bursts' },
+      blurb: 'A crystal that stores every Spark that touches it, glowing whiter as it fills. When any part of it is full, the next Spark sets off the whole crystal in a chain reaction: a big clump of Sparks and a big payout.', earns: 'a lump sum when it bursts' },
+    // Not planted by the player: a Geode cell in the act of bursting. It sets off every Geode cell it touches, then turns into Sparks.
+    { id: 'flare', name: 'Flare', hidden: true, birth: '', survive: ALL, fade: .5, decayInto: 'spark', states: 2, hue: .86, sat: .35, val: 1, ageShift: 0,
+      density: 1, sproutMax: 8, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
@@ -48,7 +51,8 @@
     // Bot-tested: at .012 a burst can outlast the recharge and never fizzle.
     { victim: 'moss',  by: 'spark', at: 1, p: .025, minAge: CHARGED, into: 'moss' },
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
-    { victim: 'geode', by: 'spark', at: 1, p: 1, minAge: FULL, into: 'spark', sprout: 5, name: 'Burst', pay: 3000, lump: true },   // a full Geode bursts into a seedling of Sparks; paid once, per cell that bursts
+    { victim: 'geode', by: 'spark', at: 1, p: 1, minAge: FULL, into: 'flare', name: 'Burst', pay: 500, lump: true },   // a full Geode cell touched by a Spark goes off...
+    { victim: 'geode', by: 'flare', at: 1, p: 1, into: 'flare', name: 'Burst', pay: 500, lump: true },                // ...and sets off the whole crystal in a chain. Paid once per cell.
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
