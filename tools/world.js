@@ -85,6 +85,24 @@ class World {
     }
     this.sp = sp2; this.sp2 = sp; this.st = st2; this.st2 = st; this.age = age2; this.age2 = age; this.bo = bo2; this.bo2 = bo;
     this.gen++;
+    this.move();
+  }
+  // Mobile particles take random steps: the grid is cut into 2x2 blocks (shifted by one every other generation), and each block
+  // holding only mobile cells and empty space is turned a quarter either way, or left alone. Nothing is created or lost.
+  move() {
+    const { N, sp, st, age, bo } = this, off = this.gen & 1, h = N / 2, R2 = this.R * this.R;
+    const lo = Math.max(2, Math.floor(h - this.R) - 2), hi = Math.min(N - 3, Math.ceil(h + this.R) + 2);
+    for (let y = lo - ((lo - off) & 1); y < hi; y += 2) for (let x = lo - ((lo - off) & 1); x < hi; x += 2) {
+      const i0 = y * N + x, idx = [i0, i0 + 1, i0 + N + 1, i0 + N];          // clockwise from top-left
+      let movers = 0, blocked = false;
+      for (let q = 0; q < 4; q++) { const s = sp[idx[q]]; if (s) { if (T.mobile[s] && st[idx[q]] === 0) movers++; else { blocked = true; break; } } }
+      if (!movers || blocked) continue;
+      const fx = x + 1 - h, fy = y + 1 - h; if (fx * fx + fy * fy > R2 - 4 * this.R) continue;          // keep clear of the rim
+      const r = this.rnd(); if (r < 1 / 3) continue;
+      const order = r < 2 / 3 ? [3, 0, 1, 2] : [1, 2, 3, 0];
+      const a = idx.map(i => [sp[i], st[i], age[i], bo[i]]);
+      for (let q = 0; q < 4; q++) { const v = a[order[q]], i = idx[q]; sp[i] = v[0]; st[i] = v[1]; age[i] = v[2]; bo[i] = v[3]; }
+    }
   }
   near(i, k, R) {                                // is a living cell of particle k within R cells, beyond the 3x3 neighbourhood?
     const { N, sp, st } = this;

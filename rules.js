@@ -30,6 +30,12 @@
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
+    { id: 'dew', name: 'Dew', birth: '', survive: ALL, fade: .01, states: 2, hue: .52, sat: .85, val: 1, ageShift: 0,
+      density: .8, sproutMax: 8, cost: 80, unlock: 250000, living: false, wild: false, earn: null, blurb: 'proto', earns: 'proto' },
+    { id: 'wisp', name: 'Wisp', mobile: true, birth: '', survive: ALL, fade: .004, decayInto: 'dew', states: 2, hue: .3, sat: .7, val: 1, ageShift: 0,
+      density: 1, sproutMax: 8, cost: 0, unlock: 0, hidden: true, living: true, wild: false, earn: null, blurb: 'proto', earns: 'proto' },
+    { id: 'litwisp', name: 'Lit Wisp', mobile: true, birth: '', survive: ALL, fade: .01, decayInto: 'dew', states: 2, hue: .95, sat: .8, val: 1, ageShift: 0,
+      density: 1, sproutMax: 8, cost: 0, unlock: 0, hidden: true, living: true, wild: false, earn: null, blurb: 'proto', earns: 'proto' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
@@ -41,6 +47,12 @@
     // Bot-tested: at .012 a burst can outlast the recharge and never fizzle.
     { victim: 'moss',  by: 'spark', at: 1, p: .025, minAge: CHARGED, into: 'moss' },
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
+    { victim: 'moss',    by: 'dew',     at: 1, p: .3, into: 'wisp' },                                        // Dew wakes Moss into Wisps
+    { victim: 'dew',     by: 'moss',    at: 1, p: .3, into: null },                                          // and is used up doing it
+    { victim: 'wisp',    by: 'spark',   at: 1, p: 1, into: 'litwisp' },                                      // a Wisp absorbs a Spark and lights up
+    { victim: 'spark',   by: 'wisp',    at: 1, p: 1, into: null },
+    { victim: 'coral',   by: 'wisp',    at: 1, p: .05, minAge: OLD, into: 'wisp', name: 'Grazing', pay: 2 },       // Wisps graze on dead Coral and multiply
+    { victim: 'coral',   by: 'litwisp', at: 1, p: .5, into: 'spark', name: 'Wildfire', pay: 3 },             // a lit Wisp sets Coral alight wherever it wanders
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
@@ -59,7 +71,7 @@
   const table = {
     n, MAX,
     birth: PARTICLES.map(p => p ? mask(p.birth) : 0), survive: PARTICLES.map(p => p ? mask(p.survive) : 0),
-    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], boostBy: [], mature: PARTICLES.map(p => p ? (p.mature || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
+    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], mobile: PARTICLES.map(p => p && p.mobile ? 1 : 0), boostBy: [], mature: PARTICLES.map(p => p ? (p.mature || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
     sproutP: PARTICLES.map(p => p ? p.density : 0), sproutMax: PARTICLES.map(p => p ? p.sproutMax : 0),
     feedBy: new Array(n).fill(0), feedOwn: new Array(n).fill(0), feedAt: new Array(n).fill(0), feedP: new Array(n).fill(0),
     feedEv: new Array(n).fill(0), feedEvBoost: new Array(n).fill(0), sustainBy: [], boostRadius: PARTICLES.map(p => p ? (p.boostRadius || 1) : 0),
