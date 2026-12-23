@@ -54,7 +54,7 @@
   <button id="pause" title="Pause">❚❚</button>
 </div>
 <div id="err">This needs WebGL2, which this browser doesn't support.</div>
-<script src="rules.js?v=23"></script>
+<script src="rules.js?v=24"></script>
 <script>
 'use strict';
 const params = new URLSearchParams(location.search);
@@ -145,7 +145,8 @@ void main(){
         if (((uLife[sp].y >> c[sp]) & 1) == 0 && !(uMisc[sp].w > 0 && c[uMisc[sp].w] > 0)) { age = 0; if (uLife[sp].z > 2) stage = 1; else sp = 0; }   // dies by its own rule unless a sustaining neighbour holds it
         else if (rnd(p, uFrame + 211) < uProb[sp].y) {                // fades: leaves something behind, or dies
           age = 0;
-          if (uMisc[sp].x > 0) sp = uMisc[sp].x; else if (uLife[sp].z > 2) stage = 1; else sp = 0;
+          if (uMisc[sp].x > 0) { int ds = uMore[sp].w; sp = uMisc[sp].x; if (ds > 0) { stage = 7; age = ds; } }   // may start as a seedling
+          else if (uLife[sp].z > 2) stage = 1; else sp = 0;
         } else {
           float ap = uAgeP[sp], r = rnd(p, uFrame + 613);
           boosted = uMisc[sp].z > 0 && c[uMisc[sp].z] > 0;            // a booster nearby adds a step
@@ -395,7 +396,7 @@ const pack = (Type, cols) => { const a = new Type(T.MAX * 4); cols.forEach((col,
 gl.uniform4iv(sim.u.uLife, pack(Int32Array, [T.birth, T.survive, T.states, T.sproutMax]));
 gl.uniform4iv(sim.u.uFeed, pack(Int32Array, [T.feedBy, T.feedOwn, T.feedAt, T.feedEv]));
 gl.uniform4iv(sim.u.uMisc, pack(Int32Array, [T.decayInto, T.mature, T.boostBy, T.sustainBy]));
-gl.uniform4iv(sim.u.uMore, pack(Int32Array, [T.feedEvBoost, T.boostRadius, T.solid]));
+gl.uniform4iv(sim.u.uMore, pack(Int32Array, [T.feedEvBoost, T.boostRadius, T.solid, T.decaySprout]));
 gl.uniform4fv(sim.u.uProb, pack(Float32Array, [T.birthP, T.fade, T.feedP, T.sproutP]));
 gl.uniform1fv(sim.u.uAgeP, pad(T.ageP, Float32Array));
 const ruleData = new Uint8Array(2 * T.MAX * T.MAX * 4);

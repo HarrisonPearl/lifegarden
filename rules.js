@@ -5,6 +5,7 @@
 // empty cell is born / a living cell stays alive. `states` > 2 means dying cells fade through extra stages.
 //   birthP   chance that a permitted birth actually happens each generation
 //   fade     chance per generation that a living cell dies on its own;  decayInto: what it leaves behind when it does
+//            (decaySprout: as a seedling that branches for that many generations)
 //   whiteFrom, whiteTo   ages between which the cell bleaches to white (its hue shift finishes at whiteFrom)
 //   mature   age from which the cell counts as a helper in FEEDS (Moss: charged)
 //   boostBy  this particle within `boostRadius` cells makes the cell age one extra step per generation (Dew charges Moss faster)
@@ -34,10 +35,13 @@
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
     { id: 'geode', name: 'Geode', solid: true, birth: '', survive: ALL, states: 2, ageP: 0, boostBy: 'spark', hue: .25, sat: .85, val: .8, ageShift: 0, whiteFrom: 4, whiteTo: FULL,
       density: 1, sproutMax: 8, cost: 2000, unlock: 250000, living: false, wild: false, earn: null,
-      blurb: 'A crystal that stores every Spark that touches it, glowing whiter as it fills. When any part of it is full, the next Spark sets off the whole crystal in a chain reaction: a big clump of Sparks and a big payout.', earns: 'a lump sum when it bursts' },
-    // Not planted by the player: a Geode cell in the act of bursting. It sets off every Geode cell it touches, then turns into Sparks.
-    { id: 'flare', name: 'Flare', hidden: true, birth: '', survive: ALL, fade: .5, decayInto: 'spark', states: 2, hue: .86, sat: .35, val: 1, ageShift: 0,
+      blurb: 'A crystal that stores every Spark that touches it, glowing whiter as it fills. When any part of it is full, the next Spark sets off the whole crystal: it explodes into a wide cloud of Sparks for a big payout, and the blast sets off any other Geode within reach.', earns: 'a lump sum when it bursts' },
+    // Not planted by the player. A Geode going off: `flare` races through the crystal, then swells into a `blast` cloud that sets off
+    // any other Geode it reaches and finally turns into Sparks.
+    { id: 'flare', name: 'Flare', hidden: true, birth: '', survive: ALL, fade: .5, decayInto: 'blast', decaySprout: 11, states: 2, hue: .86, sat: .2, val: 1, ageShift: 0,
       density: 1, sproutMax: 8, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
+    { id: 'blast', name: 'Blast', hidden: true, birth: '', survive: ALL, fade: .5, decayInto: 'spark', states: 2, hue: .88, sat: .55, val: 1, ageShift: 0,
+      density: .6, sproutMax: 4, cost: 0, unlock: 0, living: false, wild: false, earn: null, blurb: '', earns: '' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
@@ -53,6 +57,7 @@
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
     { victim: 'geode', by: 'spark', at: 1, p: 1, minAge: FULL, into: 'flare', name: 'Burst', pay: 500, lump: true },   // a full Geode cell touched by a Spark goes off...
     { victim: 'geode', by: 'flare', at: 1, p: 1, into: 'flare', name: 'Burst', pay: 500, lump: true },                // ...and sets off the whole crystal in a chain. Paid once per cell.
+    { victim: 'geode', by: 'blast', at: 1, p: 1, into: 'flare', name: 'Burst', pay: 500, lump: true },                // The blast cloud sets off any other Geode it reaches.
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
@@ -78,6 +83,7 @@
     take: Array.from({ length: n }, () => new Array(n).fill(null)),   // take[victim][attacker] = { at, p, into, alt, altShare, minAge, ev, evAlt }
   };
   table.decayInto = PARTICLES.map(p => p ? idOf(p.decayInto) : 0);
+  table.decaySprout = PARTICLES.map(p => p ? (p.decaySprout || 0) : 0);
   table.boostBy = PARTICLES.map(p => p ? idOf(p.boostBy) : 0);
   table.sustainBy = PARTICLES.map(p => p ? idOf(p.sustainBy) : 0);
   // Synergies: every paying interaction gets an event id the simulation tags new cells with, so they can be counted.
