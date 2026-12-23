@@ -26,6 +26,7 @@ class Game {
     for (let i = 0; i < 10; i++) this.world.step();
     const c = this.census = this.world.census();
     this.inc = ECON.income(c, Array.from(this.world.ev, v => v / 10), this.unlocked, this.lv.yield, ECON.harmonyStep(this.harmonyT, c, 1));
+    this.lump = ECON.lumps(this.world.ev, this.unlocked, this.lv.yield, this.inc.harmony); this.J += this.lump; this.earned += this.lump; this.lumpTotal = (this.lumpTotal || 0) + this.lump;
     this.rate += (this.inc.total - this.rate) * 0.35;
     this.J += this.rate; this.earned += this.rate; this.sec++;
     this.crowd = PARTICLES.reduce((a, p, i) => a + (p && p.living ? c[i].n : 0), 0) / (Math.PI * this.world.R ** 2);

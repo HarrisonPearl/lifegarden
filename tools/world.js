@@ -51,7 +51,7 @@ class World {
       if (!s && !any) continue;
       if (!any) { c.fill(0); cc.fill(0); cb.fill(0); }
       let boosted = 0;
-      if (g !== 7 && se >= 2 && sn <= T.sproutMax[ssp] && this.rnd() < T.sproutP[ssp]) { s = ssp; g = 7; a = se - 1; }
+      if (g !== 7 && se >= 2 && sn <= T.sproutMax[ssp] && !(s && T.solid[s]) && this.rnd() < T.sproutP[ssp]) { s = ssp; g = 7; a = se - 1; }
       else if (g === 7) { if (a <= 1) { g = 0; a = 0; } else a--; }
       else if (s && g === 0) {
         let taken = false;
@@ -62,7 +62,7 @@ class World {
           const useAlt = t.altShare && this.rnd() * 8 < t.altShare, into = useAlt ? t.alt : t.into;
           if (into) this.ev[useAlt ? t.evAlt : t.ev]++;
           a = 0;
-          if (into) s = into; else if (T.states[s] > 2) g = 1; else s = 0;
+          if (into) { s = into; if (t.sprout && !useAlt) { g = 7; a = t.sprout; } } else if (T.states[s] > 2) g = 1; else s = 0;
           taken = true; break;
         }
         if (!taken) {

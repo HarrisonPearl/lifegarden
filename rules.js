@@ -9,6 +9,7 @@
 //   mature   age from which the cell counts as a helper in FEEDS (Moss: charged)
 //   boostBy  this particle within `boostRadius` cells makes the cell age one extra step per generation (Dew charges Moss faster)
 //   halo     draw a soft glow around it reaching about as far as it boosts others
+//   solid    seedlings cannot branch into it (planting next to a Geode does not eat it)
 //   sustainBy  a neighbour of this particle keeps the cell alive whatever its own rule says (Moss clings to Dew)
 //   ageP     how fast a cell ages, in age steps per generation (age runs 0-255; 1.25 = about 20 seconds to full age)
 //   density, sproutMax   how a tapped seed branches: chance to spread into each neighbour, and how crowded it may get
@@ -18,6 +19,7 @@
 //            to `floor` of that at full age / per birth per generation
 (function (root) {
   const ALL = '012345678';
+  const FULL = 60;                                  // Spark-touches (in generations) a Geode cell needs before it can burst
   const CHARGED = 200;                              // age (0-255) at which Moss is charged: about 40 seconds after it grew or last fired
   const PARTICLES = [
     null,
@@ -30,9 +32,14 @@
     { id: 'spark', name: 'Spark', birth: '2', survive: '345', fade: .03, states: 4, hue: .88, sat: 1, val: 1, ageShift: .3,
       density: .5, sproutMax: 2, cost: 60, unlock: 40000, living: true, wild: true, earn: { by: 'birth', rate: .02 },
       blurb: 'Restless fire. Burns through Coral and breeds beside Moss, then burns itself out. Replant Coral after a big burn.', earns: 'each time it burns Coral' },
+    { id: 'geode', name: 'Geode', solid: true, birth: '', survive: ALL, states: 2, ageP: 0, boostBy: 'spark', hue: .25, sat: .85, val: .8, ageShift: 0, whiteFrom: 4, whiteTo: FULL,
+      density: 1, sproutMax: 8, cost: 2000, unlock: 250000, living: false, wild: false, earn: null,
+      blurb: 'A crystal that stores every Spark that touches it, glowing whiter as it fills. Each part that fills up bursts into a clump of Sparks at the next touch, for a big payout.', earns: 'a lump sum when it bursts' },
   ];
 
   const OLD = 200;                                  // age (0-255) from which Coral counts as dead wood (white): Moss can clear it
+  // (`sprout`: the new cell starts as a seedling that branches for that many generations, like a tap. `lump`: the synergy pays
+  // `pay` Joules once per change instead of a rate.)
   // A living `victim` cell (at least `minAge` old) touched by at least `at` cells of `by` changes with probability `p`
   // per generation: it turns into `into` (or dies if `into` is null). `altShare` eighths of the time it turns into `alt`.
   // `name` + `pay` make it a synergy: Joules per second for each such change per generation.
@@ -41,6 +48,7 @@
     // Bot-tested: at .012 a burst can outlast the recharge and never fizzle.
     { victim: 'moss',  by: 'spark', at: 1, p: .025, minAge: CHARGED, into: 'moss' },
     { victim: 'coral', by: 'moss',  at: 2, p: .5, minAge: OLD, into: 'moss', name: 'Clearing', pay: 1.5 },   // Moss eats dead Coral, making room for regrowth
+    { victim: 'geode', by: 'spark', at: 1, p: 1, minAge: FULL, into: 'spark', sprout: 5, name: 'Burst', pay: 3000, lump: true },   // a full Geode bursts into a seedling of Sparks; paid once, per cell that bursts
     // Two Sparks touching Coral burn it, whatever its age. Tuned with the bots: at 0.6 the fire fizzles out, and with one Spark enough it is instant.
     { victim: 'coral', by: 'spark', at: 2, p: .9, into: 'spark', name: 'Wildfire', pay: 3 },
   ];
@@ -59,7 +67,7 @@
   const table = {
     n, MAX,
     birth: PARTICLES.map(p => p ? mask(p.birth) : 0), survive: PARTICLES.map(p => p ? mask(p.survive) : 0),
-    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], boostBy: [], mature: PARTICLES.map(p => p ? (p.mature || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
+    states: PARTICLES.map(p => p ? p.states : 0), birthP: PARTICLES.map(p => p ? (p.birthP ?? 1) : 0), fade: PARTICLES.map(p => p ? (p.fade || 0) : 0), decayInto: [], solid: PARTICLES.map(p => p && p.solid ? 1 : 0), boostBy: [], mature: PARTICLES.map(p => p ? (p.mature || 0) : 0), ageP: PARTICLES.map(p => p ? (p.ageP ?? 1) : 0),
     sproutP: PARTICLES.map(p => p ? p.density : 0), sproutMax: PARTICLES.map(p => p ? p.sproutMax : 0),
     feedBy: new Array(n).fill(0), feedOwn: new Array(n).fill(0), feedAt: new Array(n).fill(0), feedP: new Array(n).fill(0),
     feedEv: new Array(n).fill(0), feedEvBoost: new Array(n).fill(0), sustainBy: [], boostRadius: PARTICLES.map(p => p ? (p.boostRadius || 1) : 0),
@@ -70,15 +78,15 @@
   table.sustainBy = PARTICLES.map(p => p ? idOf(p.sustainBy) : 0);
   // Synergies: every paying interaction gets an event id the simulation tags new cells with, so they can be counted.
   const EVENTS = [null];
-  const addEvent = (name, a, b, pay) => { if (!pay) return 0; const at = EVENTS.findIndex(e => e && e.name === name); return at > 0 ? at : EVENTS.push({ name, a, b, pay }) - 1; };
+  const addEvent = (name, a, b, pay, lump) => { if (!pay) return 0; const at = EVENTS.findIndex(e => e && e.name === name); return at > 0 ? at : EVENTS.push({ name, a, b, pay, lump: !!lump }) - 1; };
   for (const f of FEEDS) {
     const k = idOf(f.who); table.feedBy[k] = idOf(f.helper); table.feedOwn[k] = f.own; table.feedAt[k] = f.at; table.feedP[k] = f.p;
     table.feedEv[k] = addEvent(f.name, idOf(f.helper), k, f.pay);
     table.feedEvBoost[k] = addEvent(f.boostName, idOf(f.helper), k, f.boostPay);
   }
   for (const t of TAKES) table.take[idOf(t.victim)][idOf(t.by)] = {
-    at: t.at, p: t.p, into: idOf(t.into), alt: idOf(t.alt), altShare: t.altShare || 0, minAge: t.minAge || 0,
-    ev: addEvent(t.name, idOf(t.by), idOf(t.victim), t.pay), evAlt: addEvent(t.altName, idOf(t.by), idOf(t.victim), t.altPay),
+    at: t.at, p: t.p, into: idOf(t.into), alt: idOf(t.alt), altShare: t.altShare || 0, minAge: t.minAge || 0, sprout: t.sprout || 0,
+    ev: addEvent(t.name, idOf(t.by), idOf(t.victim), t.pay, t.lump), evAlt: addEvent(t.altName, idOf(t.by), idOf(t.victim), t.altPay),
   };
 
   // The economy, shared so the playtest bots (tools/playtest.js) play exactly the game's numbers.
@@ -116,6 +124,12 @@
       for (let k = 2; k < times.length; k++) if (ECON.harmonyTiers[k]) bonus += Math.min(ECON.harmonyTiers[k].cap, ECON.harmonyTiers[k].perMinute * times[k] / 60);
       return 1 + bonus * (0.5 + ECON.evenness(census));
     },
+    // Lump-sum synergies (a Geode bursting): Joules paid once for `counts[id]` occurrences.
+    lumps(counts, unlocked, yieldLv, harmony = 1) {
+      let total = 0;
+      EVENTS.forEach((e, id) => { if (e && e.lump && unlocked[e.a] && unlocked[e.b]) total += e.pay * (counts[id] || 0); });
+      return total * ECON.yieldMult(yieldLv) * harmony;
+    },
     // census[i] = { n: living cells, births: cells born this generation, age: summed age (0-255 each) }
     // events[id] = how many times synergy `id` happened in a generation
     income(census, events, unlocked, yieldLv, harmony = 1) {
@@ -123,7 +137,7 @@
         s.earn.by === 'cell' ? census[i].n :
         s.earn.by === 'youth' ? census[i].n * s.earn.floor + (1 - s.earn.floor) * (census[i].n - census[i].age / 255) :
         census[i].births));
-      const syn = EVENTS.map((e, id) => e && unlocked[e.a] && unlocked[e.b] ? e.pay * (events[id] || 0) : 0);
+      const syn = EVENTS.map((e, id) => e && !e.lump && unlocked[e.a] && unlocked[e.b] ? e.pay * (events[id] || 0) : 0);
       const sum = parts.reduce((a, b) => a + b, 0), synSum = syn.reduce((a, b) => a + b, 0);
       const mult = ECON.yieldMult(yieldLv) * harmony;
       return { parts: parts.map(p => p * mult), syn: syn.map(p => p * mult), harmony, total: (sum + synSum) * mult };
